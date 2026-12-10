@@ -11,9 +11,9 @@ include bootstrap.mk
 
 .DEFAULT_GOAL := check
 
-PROVIDER_VERSION   := 0.1.1
-PROVIDER_HOST      := tofu.home.arpa
-PROVIDER_NAMESPACE := agoodkind
+PROVIDER_VERSION   := 0.1.11
+PROVIDER_HOST      := dashboard.tf.infra.goodkind.io
+PROVIDER_NAMESPACE := goodkind
 PROVIDER_ADDRESS   := $(PROVIDER_HOST)/$(PROVIDER_NAMESPACE)/pveguest
 MIRROR_DIRECTORY   := $(HOME)/.terraform.d/plugins/$(PROVIDER_ADDRESS)/$(PROVIDER_VERSION)/$(shell go env GOOS)_$(shell go env GOARCH)
 

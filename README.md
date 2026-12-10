@@ -5,7 +5,7 @@ packages, deb packages, systemd units, and sysrepo modules and data inside Proxm
 Proxmox VE API with an API token. The provider uses the guest command API under `/nodes/{node}/lxc/{vmid}/` for containers or `/nodes/{node}/qemu/{vmid}/` for virtual machines. The node uses the QEMU guest agent to run virtual machine commands. The
 provider does not require SSH access to the hypervisor or the guest.
 
-The provider address is `tofu.home.arpa/agoodkind/pveguest`. The provider
+The provider address is `dashboard.tf.infra.goodkind.io/goodkind/pveguest`. The provider
 supports Debian guests.
 
 ## Prerequisites
@@ -25,9 +25,9 @@ supports Debian guests.
 make install-mirror
 ```
 
-`make install-mirror` builds the provider for the host platform with version
-`0.1.1` and writes the binary to
-`~/.terraform.d/plugins/tofu.home.arpa/agoodkind/pveguest/0.1.1/<os>_<arch>/terraform-provider-pveguest_v0.1.1`.
+`make install-mirror` builds the provider for the host platform using
+`PROVIDER_VERSION` from `Makefile` and writes the binary to
+`~/.terraform.d/plugins/dashboard.tf.infra.goodkind.io/goodkind/pveguest/<version>/<os>_<arch>/terraform-provider-pveguest_v<version>`.
 OpenTofu reads that directory as an implied local mirror.
 
 A configuration selects the provider by its address:
@@ -36,8 +36,7 @@ A configuration selects the provider by its address:
 terraform {
   required_providers {
     pveguest = {
-      source  = "tofu.home.arpa/agoodkind/pveguest"
-      version = "0.1.1"
+      source = "dashboard.tf.infra.goodkind.io/goodkind/pveguest"
     }
   }
 }
@@ -1113,7 +1112,7 @@ The command does not call the file-write method.
 | `make test` | Runs `go test ./...`. The acceptance tests skip unless `TF_ACC` is set. |
 | `make check` | Runs every lint gate. |
 | `make fmt` | Applies the configured Go formatters. |
-| `make install-mirror` | Builds the provider with version `0.1.1` and writes it to the implied local mirror. |
+| `make install-mirror` | Builds the provider with `PROVIDER_VERSION` and writes it to the implied local mirror. |
 | `make testacc` | Runs `make install-mirror` and then the acceptance tests. |
 | `make help` | Lists every target. |
 

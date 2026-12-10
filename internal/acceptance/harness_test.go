@@ -25,7 +25,7 @@ const (
 	kindVariable       = "PVEGUEST_ACC_KIND"
 	insecureVariable   = "PVEGUEST_ACC_INSECURE"
 
-	providerSource = "tofu.home.arpa/agoodkind/pveguest"
+	providerSource = "dashboard.tf.infra.goodkind.io/goodkind/pveguest"
 
 	// The tests create and delete only these paths, this package, and
 	// these units in the guest.
