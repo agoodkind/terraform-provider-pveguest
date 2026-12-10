@@ -65,7 +65,14 @@ func parseSRIOVInteger(number *json.Number) (int64, bool) {
 // The API must identify each VF and distinguish container and host names.
 // A missing namespace observation makes the response incompatible.
 //
-//	err := json.Unmarshal(document, &state)
+// Example:
+//
+//	var state SRIOVState
+//	err := state.UnmarshalJSON([]byte(`{"numvfs":2,"totalvfs":8,"vfs":[]}`))
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(state.NumVFs, state.TotalVFs) // 2 8
 func (state *SRIOVState) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		NumVFs   *json.Number `json:"numvfs"`
@@ -160,7 +167,13 @@ func (state *SRIOVState) UnmarshalJSON(data []byte) error {
 // The node reports PCI addresses and namespace ownership for each VF.
 // Consumers can inspect the hardware without adopting it.
 //
+// Example:
+//
 //	state, err := client.ReadSRIOV(ctx, node, "eno2")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(state.NumVFs, len(state.VFs))
 func (client *Client) ReadSRIOV(ctx context.Context, node, name string) (SRIOVState, error) {
 	return client.sriovState(ctx, node, name, http.MethodGet, nil)
 }
@@ -170,7 +183,13 @@ func (client *Client) ReadSRIOV(ctx context.Context, node, name string) (SRIOVSt
 // The API reconciles assignments under guest ownership locks and returns
 // the observed hardware after it saves the declaration.
 //
+// Example:
+//
 //	observed, err := client.SetSRIOV(ctx, node, "eno2", declaration)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(observed.NumVFs)
 func (client *Client) SetSRIOV(
 	ctx context.Context,
 	node string,
@@ -214,7 +233,12 @@ func (client *Client) sriovState(
 // The node checks guest ownership before disabling the physical
 // function's VFs.
 //
+// Example:
+//
 //	err := client.DeleteSRIOV(ctx, node, "eno2")
+//	if err != nil {
+//		return err
+//	}
 func (client *Client) DeleteSRIOV(ctx context.Context, node, name string) error {
 	_, err := client.hostNetworkCall(ctx, node, "sriov", name, http.MethodDelete, nil)
 
