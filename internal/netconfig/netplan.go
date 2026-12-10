@@ -11,7 +11,7 @@ import (
 
 	netplan "github.com/moznion/go-netplan-types/v2"
 	value "github.com/moznion/go-yaml-nillable"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const (
