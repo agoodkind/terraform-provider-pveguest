@@ -47,7 +47,13 @@ type ethernetUpdate struct {
 // Proxmox returns an error for a missing interface. A configured stanza
 // can be imported before its first managed update.
 //
+// Example:
+//
 //	port, err := client.ReadEthernet(ctx, node, "eno1")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(port.Configured, port.Settings.CIDR)
 func (client *Client) ReadEthernet(ctx context.Context, node, name string) (EthernetPort, error) {
 	data, err := client.hostNetworkCall(ctx, node, "network", name, http.MethodGet, nil)
 	if err != nil {
@@ -144,7 +150,12 @@ func (client *Client) ReadEthernet(ctx context.Context, node, name string) (Ethe
 // The network applier activates these settings separately. Unset values
 // clear the corresponding optional fields in the Proxmox API.
 //
+// Example:
+//
 //	err := client.StageEthernet(ctx, node, "eno1", settings)
+//	if err != nil {
+//		return err
+//	}
 func (client *Client) StageEthernet(
 	ctx context.Context,
 	node string,
@@ -222,7 +233,12 @@ func (client *Client) stagePhysicalPort(
 // The physical port remains available for a new configuration after the
 // node network applier reloads networking.
 //
+// Example:
+//
 //	err := client.DeleteEthernet(ctx, node, "eno1")
+//	if err != nil {
+//		return err
+//	}
 func (client *Client) DeleteEthernet(ctx context.Context, node, name string) error {
 	current, err := client.ReadEthernet(ctx, node, name)
 	if err != nil {

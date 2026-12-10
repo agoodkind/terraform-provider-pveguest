@@ -11,14 +11,15 @@ import (
 // GuestEdits compares the guest configuration with the requested settings.
 //
 // The read callback runs FileScript in the guest without changing its files.
+// GuestEdits returns the planned file edits without switching the active port.
 //
-// For example, a VM with two VFs can prefer the second port at startup.
-// Its Netplan bond parameters change from primary: vf0 to this setting.
+// Example:
 //
-//	primary: vf1
-//
-// GuestEdits returns the YAML edit and the matching networkd edits.
-// Comparing the files does not switch the active port.
+//	edits, err := settings.GuestEdits(ctx, Netplan, false, read)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(len(edits)) // count of Netplan and networkd files to update
 func (s Settings) GuestEdits(
 	ctx context.Context,
 	backend Backend,

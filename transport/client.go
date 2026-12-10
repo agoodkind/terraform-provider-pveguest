@@ -180,7 +180,7 @@ func newNodeConnection(name string, config NodeConfig, maxRequests int) (*nodeCo
 	}
 
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	tlsConfig.InsecureSkipVerify = config.Insecure
+	tlsConfig.InsecureSkipVerify = config.Insecure // #nosec G402 -- operator-configured Proxmox TLS insecure option
 	dialer := &net.Dialer{Timeout: dialTimeout}
 	transport := &http.Transport{
 		DialContext:         dialer.DialContext,
