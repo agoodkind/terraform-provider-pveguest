@@ -2,7 +2,7 @@ module github.com/agoodkind/terraform-provider-pveguest
 
 go 1.27.1
 
-toolchain go1.27.3
+toolchain go1.27.5
 
 require (
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
