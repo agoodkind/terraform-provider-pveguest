@@ -13,7 +13,7 @@ import (
 	"github.com/agoodkind/terraform-provider-pveguest/internal/provider"
 )
 
-const providerAddress = "dashboard.tf.infra.goodkind.io/goodkind/pveguest"
+const providerAddress = "registry.tf.infra.goodkind.io/goodkind/pveguest"
 
 // The install-mirror target sets this value at link time.
 var version = "dev"
