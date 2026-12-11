@@ -20,7 +20,7 @@ jobs:
       binary_include_version: true
       checksums_file: "{binary}_{version}_SHA256SUMS"
       require_gpg_sign: true
-      registry_url: https://dashboard.tf.infra.goodkind.io
+      registry_url: https://api.tf.infra.goodkind.io
       registry_org_id: 7efc00c8-a0b2-457b-bc78-61cf48a59871
       registry_package_name: pveguest
       registry_package_description: OpenTofu provider for managing files, packages, units, and sysrepo inside Proxmox VE guests

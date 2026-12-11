@@ -2,7 +2,7 @@
 
 `terraform-provider-pveguest` is an OpenTofu provider that manages Proxmox VE nodes and Debian guests through the Proxmox VE HTTP API instead of SSH.
 
-The provider address is `dashboard.tf.infra.goodkind.io/goodkind/pveguest`.
+The provider address is `registry.tf.infra.goodkind.io/goodkind/pveguest`.
 
 ## Prerequisites
 
@@ -19,7 +19,7 @@ Declare the provider from the private registry and configure each Proxmox VE nod
 terraform {
   required_providers {
     pveguest = {
-      source = "dashboard.tf.infra.goodkind.io/goodkind/pveguest"
+      source = "registry.tf.infra.goodkind.io/goodkind/pveguest"
     }
   }
 }
@@ -60,7 +60,7 @@ resource "pveguest_systemd_unit" "ssh" {
 }
 ```
 
-To test a local build before publishing a release, run `make install-mirror`. That target compiles the provider for the host platform and writes the binary to the implied OpenTofu local plugin directory under `~/.terraform.d/plugins/dashboard.tf.infra.goodkind.io/goodkind/pveguest/`.
+To test a local build before publishing a release, run `make install-mirror`. That target compiles the provider for the host platform and writes the binary to the implied OpenTofu local plugin directory under `~/.terraform.d/plugins/registry.tf.infra.goodkind.io/goodkind/pveguest/`.
 
 ## Grant Proxmox API privileges
 
