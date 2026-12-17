@@ -75,8 +75,68 @@ Required Proxmox VE privileges:
 | Guest commands (`lxc` and `qemu`) | `/vms/<vmid>` | `VM.Guest.Exec` |
 | Container power (`pveguest_container_power`) | `/vms/<vmid>` | `VM.PowerMgmt` |
 | Host kernel modules (`pveguest_host_kernel_modules`) | `/nodes/<node>` | `Sys.KernelModules.Audit`, `Sys.KernelModules.Modify` |
+| Host network settings | `/nodes/<node>` | `Sys.HostNetwork.Audit`, `Sys.HostNetwork.Modify` |
 | Host artifacts (`pveguest_host_artifact`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostArtifacts.Modify` |
 | Host secrets (`pveguest_host_secret`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostSecrets.Modify` |
+
+## Configure a host uplink
+
+Install the [Proxmox overlay](https://github.com/agoodkind/proxmox-overlays) with the host network API before importing an existing uplink. The overlay saves the bridge definition separately from the interfaces that Proxmox manages.
+
+In this example, the router assigns an IPv4 address to the host `suburban`. The external bridge `vmbr0` connects to the router through port `nic1`. The host also needs an IPv6 address and must keep its existing DNS servers.
+
+```hcl
+resource "pveguest_host_network_bridge" "uplink" {
+  node          = "suburban"
+  name          = "vmbr0"
+  port          = "nic1"
+  autostart     = true
+  dhcp4         = true
+  slaac         = true
+  stp           = false
+  forward_delay = 0
+}
+
+resource "pveguest_host_dhcp" "client" {
+  node    = "suburban"
+  wait    = false
+  use_dns = false
+}
+
+resource "pveguest_host_masquerade" "outbound" {
+  node           = "suburban"
+  interface      = pveguest_host_network_bridge.uplink.name
+  table_name     = "site_nat"
+  ipv4_cidr      = "10.240.0.0/16"
+  ipv6_cidr      = "fd00::/56"
+  conntrack_zone = 1
+}
+```
+
+Import the existing settings with these commands.
+
+```sh
+tofu import pveguest_host_network_bridge.uplink suburban:vmbr0
+tofu import pveguest_host_dhcp.client suburban
+tofu import pveguest_host_masquerade.outbound suburban
+```
+
+Suppose the bridge already obtains an IPv4 address and the other settings match. Enabling automatic IPv6 addressing produces a change like this in `tofu plan`.
+
+```diff
+  ~ resource "pveguest_host_network_bridge" "uplink" {
+      name = "vmbr0"
+    ~ slaac = false -> true
+    }
+```
+
+During `tofu apply`, the provider saves the change and reads it back before reporting success. Use the `change_id` values from the bridge and DHCP resources to trigger `proxmox_network_applier`. After the reload, the bridge can configure its IPv6 address from router advertisements.
+
+Use `change_id` from the masquerade resource to trigger a systemd daemon reload and restart the nftables service.
+
+For example, suppose the router assigns the bridge `10.0.0.111`. When a guest at `10.240.1.225` connects to the internet, the router sees `10.0.0.111` as the source.
+
+Removing a resource from the configuration leaves its settings on the host.
 
 ## Run the Docker socket proxy
 

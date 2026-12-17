@@ -1,0 +1,309 @@
+package provider_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+)
+
+const hostNetworkPrefix = "/api2/json/nodes/pve/host-network/"
+
+type hostNetworkAPI struct {
+	mu      sync.Mutex
+	path    string
+	data    string
+	writes  int
+	discard bool
+}
+
+func (api *hostNetworkAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if req.URL.Path != api.path {
+		http.NotFound(w, req)
+
+		return
+	}
+
+	switch req.Method {
+	case http.MethodGet:
+		_, _ = fmt.Fprintf(w, `{"data":%s}`, api.data)
+	case http.MethodPut:
+		raw, err := io.ReadAll(req.Body)
+		if err != nil || !json.Valid(raw) {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+
+			return
+		}
+
+		api.writes++
+		if !api.discard {
+			api.data = string(raw)
+		}
+
+		_, _ = io.WriteString(w, `{"data":null}`)
+	default:
+		http.Error(w, "unexpected network operation", http.StatusMethodNotAllowed)
+	}
+}
+
+type networkCase struct {
+	resource string
+	path     string
+	id       string
+	initial  string
+	desired  string
+	wire     string
+}
+
+func TestHostNetworkLifecycle(t *testing.T) {
+	cases := []networkCase{
+		{
+			resource: "pveguest_host_network_bridge",
+			path:     "bridges/vmbr0",
+			id:       "pve:vmbr0",
+			initial:  `{"port":"nic1","autostart":1,"dhcp4":1,"slaac":0,"stp":0,"forward_delay":0}`,
+			desired:  `{"node":"pve","name":"vmbr0","port":"nic1","autostart":true,"dhcp4":true,"slaac":true,"stp":false,"forward_delay":0,"change_id":null}`,
+			wire:     `{"port":"nic1","autostart":1,"dhcp4":1,"slaac":1,"stp":0,"forward_delay":0}`,
+		},
+		{
+			resource: "pveguest_host_dhcp",
+			path:     "dhcp",
+			id:       "pve",
+			initial:  `{"wait":1,"use_dns":1}`,
+			desired:  `{"node":"pve","wait":false,"use_dns":false,"change_id":null}`,
+			wire:     `{"wait":0,"use_dns":0}`,
+		},
+		{
+			resource: "pveguest_host_masquerade",
+			path:     "masquerade",
+			id:       "pve",
+			initial:  `{"interface":"vmbr0","table_name":"site_nat","ipv4_cidr":"10.1.0.0/16","ipv6_cidr":"fd00::/56","conntrack_zone":2}`,
+			desired:  `{"node":"pve","interface":"vmbr0","table_name":"site_nat","ipv4_cidr":"10.1.0.0/16","ipv6_cidr":"fd00::/56","conntrack_zone":1,"change_id":null}`,
+			wire:     `{"interface":"vmbr0","table_name":"site_nat","ipv4_cidr":"10.1.0.0/16","ipv6_cidr":"fd00::/56","conntrack_zone":1}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.resource,
+			func(t *testing.T) {
+				exerciseHostNetwork(t, tc)
+			},
+		)
+	}
+}
+
+func exerciseHostNetwork(t *testing.T, tc networkCase) {
+	t.Helper()
+	ctx := t.Context()
+	api := &hostNetworkAPI{path: hostNetworkPrefix + tc.path, data: tc.initial}
+	httpServer := httptest.NewServer(api)
+	defer httpServer.Close()
+	server := configuredOptionsServer(t, httpServer.URL)
+	schema, err := server.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	typ := schema.ResourceSchemas[tc.resource].ValueType()
+	imported, err := server.ImportResourceState(
+		ctx,
+		&tfprotov6.ImportResourceStateRequest{
+			TypeName: tc.resource,
+			ID:       tc.id,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(imported.Diagnostics) > 0 || len(imported.ImportedResources) != 1 {
+		t.Fatalf("import failed: %v", imported.Diagnostics)
+	}
+
+	read := func(state *tfprotov6.DynamicValue) *tfprotov6.DynamicValue {
+		t.Helper()
+		result, err := server.ReadResource(
+			ctx,
+			&tfprotov6.ReadResourceRequest{
+				TypeName:     tc.resource,
+				CurrentState: state,
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(result.Diagnostics) > 0 {
+			t.Fatal(result.Diagnostics[0].Detail)
+		}
+
+		return result.NewState
+	}
+	prior := read(imported.ImportedResources[0].State)
+	state := networkAttributes(t, prior, typ)
+	if !state["change_id"].Equal(tftypes.NewValue(tftypes.String, "imported")) {
+		t.Fatal("import did not initialize change_id")
+	}
+
+	config := &tfprotov6.DynamicValue{JSON: []byte(tc.desired)}
+	desired := networkAttributes(t, config, typ)
+	desired["change_id"] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	planned, err := tfprotov6.NewDynamicValue(typ, tftypes.NewValue(typ, desired))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := server.ApplyResourceChange(
+		ctx,
+		&tfprotov6.ApplyResourceChangeRequest{
+			TypeName:     tc.resource,
+			PriorState:   prior,
+			PlannedState: &planned,
+			Config:       config,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(updated.Diagnostics) > 0 {
+		t.Fatal(updated.Diagnostics[0].Detail)
+	}
+
+	got := networkAttributes(t, read(updated.NewState), typ)
+	if got["change_id"].Equal(state["change_id"]) || !got["change_id"].IsKnown() ||
+		got["change_id"].IsNull() {
+		t.Fatal("the applied settings did not advance change_id")
+	}
+
+	desired["change_id"] = got["change_id"]
+	for key, expected := range desired {
+		if !got[key].Equal(expected) {
+			t.Errorf("read %s = %v, want %v", key, got[key], expected)
+		}
+	}
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if api.writes != 1 || !sameNetworkFields(t, api.data, tc.wire) {
+		t.Fatalf("got %d writes with %s, want one write with %s", api.writes, api.data, tc.wire)
+	}
+}
+
+func networkAttributes(
+	t *testing.T,
+	state *tfprotov6.DynamicValue,
+	typ tftypes.Type,
+) map[string]tftypes.Value {
+	t.Helper()
+	value, err := state.Unmarshal(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var fields map[string]tftypes.Value
+	if err := value.As(&fields); err != nil {
+		t.Fatal(err)
+	}
+
+	return fields
+}
+
+func sameNetworkFields(t *testing.T, actual, expected string) bool {
+	t.Helper()
+	parse := func(s string) map[string]string {
+		t.Helper()
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(s), &raw); err != nil {
+			t.Fatal(err)
+		}
+
+		values := make(map[string]string, len(raw))
+		for field, value := range raw {
+			values[field] = string(value)
+		}
+
+		return values
+	}
+
+	return maps.Equal(parse(actual), parse(expected))
+}
+
+func TestHostDHCPCreate(t *testing.T) {
+	const desired = `{"node":"pve","wait":false,"use_dns":false,"change_id":null}`
+
+	for _, tc := range []struct {
+		name      string
+		existing  string
+		discard   bool
+		wantError bool
+		writes    int
+	}{
+		{"create", "null", false, false, 1},
+		{"retry after successful PUT", `{"wait":0,"use_dns":0}`, false, false, 0},
+		{"unmanaged change needs import", `{"wait":1,"use_dns":1}`, false, true, 0},
+		{"missing setting", `{"wait":0}`, false, true, 0},
+		{"server discards write", "null", true, true, 1},
+	} {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				api := &hostNetworkAPI{
+					path:    hostNetworkPrefix + "dhcp",
+					data:    tc.existing,
+					discard: tc.discard,
+				}
+				httpServer := httptest.NewServer(api)
+				defer httpServer.Close()
+				server := configuredOptionsServer(t, httpServer.URL)
+				const typeName = "pveguest_host_dhcp"
+				config := &tfprotov6.DynamicValue{JSON: []byte(desired)}
+				empty := &tfprotov6.DynamicValue{JSON: []byte("null")}
+				plan, err := server.PlanResourceChange(
+					t.Context(),
+					&tfprotov6.PlanResourceChangeRequest{
+						TypeName:         typeName,
+						PriorState:       empty,
+						ProposedNewState: config,
+						Config:           config,
+					},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if len(plan.Diagnostics) > 0 {
+					t.Fatal(plan.Diagnostics[0].Detail)
+				}
+
+				applied, err := server.ApplyResourceChange(
+					t.Context(),
+					&tfprotov6.ApplyResourceChangeRequest{
+						TypeName:     typeName,
+						PriorState:   empty,
+						PlannedState: plan.PlannedState,
+						Config:       config,
+					},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				api.mu.Lock()
+				defer api.mu.Unlock()
+				if (len(applied.Diagnostics) > 0) != tc.wantError || api.writes != tc.writes {
+					t.Fatalf("diagnostics = %v, writes = %d", applied.Diagnostics, api.writes)
+				}
+			},
+		)
+	}
+}
