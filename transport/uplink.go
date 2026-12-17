@@ -12,32 +12,39 @@ import (
 // NetworkFlag encodes a host network option as a Proxmox numeric flag.
 type NetworkFlag bool
 
-// UnmarshalJSON reads Proxmox numeric and boolean flags.
+// UnmarshalJSON reads a Proxmox flag as a number or a boolean.
 //
-// A GET can represent disabled as 0 or false.
+// Proxmox reports 1 for the DHCP wait setting on this node.
+// The node waits for a lease before it finishes starting the interface.
 //
 // Example:
 //
-//	var enabled NetworkFlag
-//	if err := enabled.UnmarshalJSON([]byte("1")); err != nil {
-//	    return err
+//	var policy HostDHCP
+//	if err := policy.Wait.UnmarshalJSON([]byte("1")); err != nil {
+//		return err
 //	}
-//	fmt.Println(enabled) // true
+//	if policy.Wait {
+//		fmt.Println("A slow DHCP server can delay network startup.")
+//	}
+//	// Output: A slow DHCP server can delay network startup.
 func (value *NetworkFlag) UnmarshalJSON(data []byte) error {
 	return (*flag)(value).UnmarshalJSON(data)
 }
 
-// MarshalJSON encodes a numeric Proxmox flag.
+// MarshalJSON writes a flag as 0 or 1 for the Proxmox API.
 //
-// The network API accepts 0 and 1 in PUT requests.
+// This policy lets startup continue while the DHCP client requests an
+// address. Proxmox still controls which DNS servers the node uses.
 //
 // Example:
 //
-//	data, err := NetworkFlag(false).MarshalJSON()
+//	policy := HostDHCP{Wait: false, UseDNS: false}
+//	data, err := json.Marshal(policy)
 //	if err != nil {
-//	    return err
+//		return err
 //	}
-//	fmt.Println(string(data)) // 0
+//	fmt.Println(string(data))
+//	// Output: {"wait":0,"use_dns":0}
 func (value NetworkFlag) MarshalJSON() ([]byte, error) {
 	if value {
 		return []byte("1"), nil
@@ -104,18 +111,26 @@ func (HostMasquerade) endpoint(string) (string, string) {
 
 var errIncompleteNetwork = errors.New("incomplete host network configuration")
 
-// ReadHostNetwork reads one node's network policy.
+// ReadHostNetwork reads the settings a node has saved for a network resource.
 //
-// The node returns null when it has not configured that resource.
-// Only bridge lookups need an interface name.
+// It returns nil without an error when the node lacks that configuration.
+// Only bridge lookups require an interface name.
+//
+// On the host suburban, guests share the address of the external bridge.
+// This lookup identifies the guest networks that use that bridge.
 //
 // Example:
 //
-//	policy, err := ReadHostNetwork[HostDHCP](ctx, client, node, "")
+//	rules, err := ReadHostNetwork[HostMasquerade](ctx, client, "suburban", "")
 //	if err != nil {
-//	    return err
+//		return err
 //	}
-//	fmt.Println(policy)
+//	if rules == nil {
+//		return errors.New("suburban lacks address translation rules")
+//	}
+//	fmt.Printf("Guests on %s and %s share the address of %s.\n",
+//		rules.IPv4CIDR, rules.IPv6CIDR, rules.Interface)
+//	// Output: Guests on 10.240.0.0/16 and fd00::/56 share the address of vmbr0.
 func ReadHostNetwork[T HostNetworkSettings](
 	ctx context.Context,
 	client *Client,
@@ -165,16 +180,34 @@ func ReadHostNetwork[T HostNetworkSettings](
 	return &settings, nil
 }
 
-// StageHostNetwork writes network settings to disk.
+// StageHostNetwork saves network settings on a node.
 //
-// The caller controls when the network or firewall applies the change.
+// The external bridge on suburban already obtains an IPv4 address from
+// the router. This change enables automatic IPv6 addressing on the same
+// port. The new settings take effect when the node reloads networking.
 //
 // Example:
 //
-//	err := StageHostNetwork(ctx, client, node, "vmbr0", bridge)
+//	bridge, err := ReadHostNetwork[HostBridge](ctx, client, "suburban", "vmbr0")
 //	if err != nil {
-//	    return err
+//		return err
 //	}
+//	if bridge == nil {
+//		return errors.New("suburban lacks the vmbr0 bridge")
+//	}
+//	bridge.SLAAC = true
+//	if err := StageHostNetwork(ctx, client, "suburban", "vmbr0", *bridge); err != nil {
+//		return err
+//	}
+//	saved, err := ReadHostNetwork[HostBridge](ctx, client, "suburban", "vmbr0")
+//	if err != nil {
+//		return err
+//	}
+//	if saved == nil || !saved.SLAAC || !saved.DHCP4 {
+//		return errors.New("vmbr0 needs automatic addressing for both IP versions")
+//	}
+//	fmt.Printf("The bridge on %s will configure both addresses automatically.\n", saved.Port)
+//	// Output: The bridge on nic1 will configure both addresses automatically.
 func StageHostNetwork[T HostNetworkSettings](
 	ctx context.Context,
 	client *Client,

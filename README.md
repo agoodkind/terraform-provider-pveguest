@@ -81,9 +81,9 @@ Required Proxmox VE privileges:
 
 ## Configure a host uplink
 
-Install the [Proxmox overlay](https://github.com/agoodkind/proxmox-overlays) with the host network API before importing an existing uplink. The bridge resource manages one uplink in `interfaces.d`. Proxmox continues to manage the main interfaces file and SDN configuration.
+Install the [Proxmox overlay](https://github.com/agoodkind/proxmox-overlays) with the host network API before importing an existing uplink. The overlay saves the bridge definition separately from the interfaces that Proxmox manages.
 
-This example uses automatic addressing and lets Proxmox manage DNS.
+In this example, the router assigns an IPv4 address to the host `suburban`. The external bridge `vmbr0` connects to the router through port `nic1`. The host also needs an IPv6 address and must keep its existing DNS servers.
 
 ```hcl
 resource "pveguest_host_network_bridge" "uplink" {
@@ -113,9 +113,30 @@ resource "pveguest_host_masquerade" "outbound" {
 }
 ```
 
-Import the bridge with `suburban:vmbr0`. Import each node policy with `suburban`. The provider reads the existing settings during import and verifies each write against the node.
+Import the existing settings with these commands.
 
-Use the bridge and DHCP `change_id` values to trigger `proxmox_network_applier`. Use the masquerade `change_id` to trigger a systemd daemon reload and restart the nftables service. Removing a resource from the configuration leaves its settings on the host.
+```sh
+tofu import pveguest_host_network_bridge.uplink suburban:vmbr0
+tofu import pveguest_host_dhcp.client suburban
+tofu import pveguest_host_masquerade.outbound suburban
+```
+
+Suppose the bridge already obtains an IPv4 address and the other settings match. Enabling automatic IPv6 addressing produces a change like this in `tofu plan`.
+
+```diff
+  ~ resource "pveguest_host_network_bridge" "uplink" {
+      name = "vmbr0"
+    ~ slaac = false -> true
+    }
+```
+
+During `tofu apply`, the provider saves the change and reads it back before reporting success. Use the `change_id` values from the bridge and DHCP resources to trigger `proxmox_network_applier`. After the reload, the bridge can configure its IPv6 address from router advertisements.
+
+Use `change_id` from the masquerade resource to trigger a systemd daemon reload and restart the nftables service.
+
+For example, suppose the router assigns the bridge `10.0.0.111`. When a guest at `10.240.1.225` connects to the internet, the router sees `10.0.0.111` as the source.
+
+Removing a resource from the configuration leaves its settings on the host.
 
 ## Run the Docker socket proxy
 
