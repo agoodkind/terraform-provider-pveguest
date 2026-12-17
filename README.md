@@ -75,8 +75,47 @@ Required Proxmox VE privileges:
 | Guest commands (`lxc` and `qemu`) | `/vms/<vmid>` | `VM.Guest.Exec` |
 | Container power (`pveguest_container_power`) | `/vms/<vmid>` | `VM.PowerMgmt` |
 | Host kernel modules (`pveguest_host_kernel_modules`) | `/nodes/<node>` | `Sys.KernelModules.Audit`, `Sys.KernelModules.Modify` |
+| Host network settings | `/nodes/<node>` | `Sys.HostNetwork.Audit`, `Sys.HostNetwork.Modify` |
 | Host artifacts (`pveguest_host_artifact`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostArtifacts.Modify` |
 | Host secrets (`pveguest_host_secret`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostSecrets.Modify` |
+
+## Configure a host uplink
+
+Install the [Proxmox overlay](https://github.com/agoodkind/proxmox-overlays) with the host network API before importing an existing uplink. The bridge resource manages one uplink in `interfaces.d`. Proxmox continues to manage the main interfaces file and SDN configuration.
+
+This example uses automatic addressing and lets Proxmox manage DNS.
+
+```hcl
+resource "pveguest_host_network_bridge" "uplink" {
+  node          = "suburban"
+  name          = "vmbr0"
+  port          = "nic1"
+  autostart     = true
+  dhcp4         = true
+  slaac         = true
+  stp           = false
+  forward_delay = 0
+}
+
+resource "pveguest_host_dhcp" "client" {
+  node    = "suburban"
+  wait    = false
+  use_dns = false
+}
+
+resource "pveguest_host_masquerade" "outbound" {
+  node           = "suburban"
+  interface      = pveguest_host_network_bridge.uplink.name
+  table_name     = "site_nat"
+  ipv4_cidr      = "10.240.0.0/16"
+  ipv6_cidr      = "fd00::/56"
+  conntrack_zone = 1
+}
+```
+
+Import the bridge with `suburban:vmbr0`. Import each node policy with `suburban`. The provider reads the existing settings during import and verifies each write against the node.
+
+Use the bridge and DHCP `change_id` values to trigger `proxmox_network_applier`. Use the masquerade `change_id` to trigger a systemd daemon reload and restart the nftables service. Removing a resource from the configuration leaves its settings on the host.
 
 ## Run the Docker socket proxy
 
