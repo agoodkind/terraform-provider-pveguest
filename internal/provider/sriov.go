@@ -23,6 +23,18 @@ import (
 	"github.com/agoodkind/terraform-provider-pveguest/transport"
 )
 
+const (
+	sriovLockPrefix       = "sriov:"
+	sriovReconciledField  = "reconciled"
+	sriovPCIField         = "pci"
+	sriovInContainerField = "in_container"
+	vfioPCIDriver         = "vfio-pci"
+	loopbackInterfaceName = "lo"
+	decimalBase           = 10
+	int64BitSize          = 64
+	macByteLength         = 6
+)
+
 var (
 	driverName    = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$`)
 	vfDesiredType = types.ObjectType{
@@ -34,14 +46,33 @@ var (
 	}
 	vfRuntimeType = types.ObjectType{
 		AttrTypes: map[string]attr.Type{
-			networkMACField:    types.StringType,
-			vfDriverField:      types.StringType,
-			networkIfnameField: types.StringType,
-			"pci":              types.StringType,
-			"in_container":     types.BoolType,
+			networkMACField:       types.StringType,
+			vfDriverField:         types.StringType,
+			networkIfnameField:    types.StringType,
+			sriovPCIField:         types.StringType,
+			sriovInContainerField: types.BoolType,
 		},
 	}
 )
+
+func sriovLockTarget(ifname string) string {
+	return sriovLockPrefix + ifname
+}
+
+func sortVFDeclarations(vfs []transport.VFDeclaration) {
+	slices.SortFunc(
+		vfs,
+		func(first, second transport.VFDeclaration) int {
+			return cmp.Compare(first.Index, second.Index)
+		},
+	)
+}
+
+func vfMatchesRuntime(desired transport.VFDeclaration, actual transport.VFState, ok bool) bool {
+	return ok && actual.PCI != "" && actual.MAC == desired.MAC &&
+		actual.Driver == desired.Driver &&
+		(desired.Ifname == "" || actual.InContainer || actual.Ifname == desired.Ifname)
+}
 
 type vfAssignment struct {
 	MAC    types.String `tfsdk:"mac"`
@@ -97,8 +128,9 @@ func (r *hostSRIOVResource) Schema(
 				Validators: []validator.Int64{int64validator.AtLeast(0)},
 			},
 			"vfs": schema.MapNestedAttribute{
-				Required:    true,
-				Description: "Assignments keyed by the decimal VF index.",
+				Optional: true,
+				Description: "Assignments keyed by the decimal VF index. " +
+					"Omit vfs when managing individual VFs with pveguest_host_sriov_vf.",
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						networkMACField: schema.StringAttribute{
@@ -131,7 +163,7 @@ func (r *hostSRIOVResource) Schema(
 				ElementType: vfRuntimeType,
 			},
 			"totalvfs": schema.Int64Attribute{Computed: true},
-			"reconciled": schema.BoolAttribute{
+			sriovReconciledField: schema.BoolAttribute{
 				Computed:    true,
 				Description: "The saved assignments and enabled VF count agree with runtime.",
 			},
@@ -148,13 +180,15 @@ func (r *hostSRIOVResource) ModifyPlan(
 		return
 	}
 
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("reconciled"), true)...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(sriovReconciledField), true)...)
 	if req.State.Raw.IsNull() {
 		return
 	}
 
 	var reconciled types.Bool
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("reconciled"), &reconciled)...)
+	resp.Diagnostics.Append(
+		req.State.GetAttribute(ctx, path.Root(sriovReconciledField), &reconciled)...,
+	)
 	if !reconciled.ValueBool() {
 		resp.Diagnostics.Append(
 			resp.Plan.SetAttribute(
@@ -193,7 +227,7 @@ func (r *hostSRIOVResource) Update(
 func validAssignedMAC(value string) bool {
 	mac, err := net.ParseMAC(value)
 
-	return err == nil && len(mac) == 6 && mac[0]&1 == 0 && mac.String() == value &&
+	return err == nil && len(mac) == macByteLength && mac[0]&1 == 0 && mac.String() == value &&
 		value != "00:00:00:00:00:00"
 }
 
@@ -207,12 +241,13 @@ func (m *hostSRIOVModel) declaration(
 	}
 	var entries map[string]vfAssignment
 	diags.Append(m.VFs.ElementsAs(ctx, &entries, false)...)
-	macs, names := map[string]bool{}, map[string]bool{m.Ifname.ValueString(): true, "lo": true}
+	macs := map[string]bool{}
+	names := map[string]bool{m.Ifname.ValueString(): true, loopbackInterfaceName: true}
 
 	for key, entry := range entries {
-		index, err := strconv.ParseInt(key, 10, 64)
+		index, err := strconv.ParseInt(key, decimalBase, int64BitSize)
 		if err != nil || index < 0 || index >= desired.NumVFs ||
-			strconv.FormatInt(index, 10) != key {
+			strconv.FormatInt(index, decimalBase) != key {
 			diags.AddError(
 				"Invalid VF index",
 				fmt.Sprintf(
@@ -225,7 +260,9 @@ func (m *hostSRIOVModel) declaration(
 			continue
 		}
 
-		mac, driver, name := entry.MAC.ValueString(), entry.Driver.ValueString(), entry.Ifname.ValueString()
+		mac := entry.MAC.ValueString()
+		driver := entry.Driver.ValueString()
+		name := entry.Ifname.ValueString()
 		if !validAssignedMAC(mac) || macs[mac] {
 			diags.AddError(
 				"Invalid VF MAC",
@@ -235,7 +272,7 @@ func (m *hostSRIOVModel) declaration(
 			continue
 		}
 
-		if name != "" && (names[name] || driver == "vfio-pci") {
+		if name != "" && (names[name] || driver == vfioPCIDriver) {
 			diags.AddError(
 				"Invalid VF interface name",
 				fmt.Sprintf("VF %s requires a unique native-driver interface name.", key),
@@ -252,14 +289,42 @@ func (m *hostSRIOVModel) declaration(
 		)
 	}
 
-	slices.SortFunc(
-		desired.VFs,
-		func(a, b transport.VFDeclaration) int {
-			return cmp.Compare(a.Index, b.Index)
-		},
-	)
+	sortVFDeclarations(desired.VFs)
 
 	return desired
+}
+
+func preservedVFs(
+	saved *transport.SRIOVDeclaration,
+	numVFs int64,
+	ifname string,
+	diags *diag.Diagnostics,
+) []transport.VFDeclaration {
+	if saved == nil || len(saved.VFs) == 0 {
+		return []transport.VFDeclaration{}
+	}
+
+	preserved := make([]transport.VFDeclaration, len(saved.VFs))
+	copy(preserved, saved.VFs)
+	sortVFDeclarations(preserved)
+
+	for _, assignment := range preserved {
+		if assignment.Index >= numVFs {
+			diags.AddError(
+				"Invalid VF count",
+				fmt.Sprintf(
+					"Cannot set numvfs to %d on %s while VF %d is declared. Remove higher-index VF assignments first.",
+					numVFs,
+					ifname,
+					assignment.Index,
+				),
+			)
+
+			return nil
+		}
+	}
+
+	return preserved
 }
 
 func actualVFMap(
@@ -287,31 +352,34 @@ func actualVFMap(
 func (m *hostSRIOVModel) observe(
 	ctx context.Context,
 	current transport.SRIOVState,
+	manageVFs bool,
 	diags *diag.Diagnostics,
 ) {
-	actual := make(map[int64]transport.VFState, len(current.VFs))
-	for _, function := range current.VFs {
-		actual[function.Index] = function
-	}
-
-	entries := make(map[string]vfAssignment, len(current.Desired.VFs))
-
 	matches := current.NumVFs == current.Desired.NumVFs
-	for _, desired := range current.Desired.VFs {
-		function, ok := actual[desired.Index]
-		matches = matches && ok && function.PCI != "" && function.MAC == desired.MAC &&
-			function.Driver == desired.Driver &&
-			(desired.Ifname == "" || function.InContainer || function.Ifname == desired.Ifname)
-		entries[strconv.FormatInt(desired.Index, 10)] = vfAssignment{
-			MAC:    types.StringValue(desired.MAC),
-			Driver: types.StringValue(desired.Driver),
-			Ifname: optionalNetworkString(desired.Ifname),
+	if manageVFs {
+		actual := make(map[int64]transport.VFState, len(current.VFs))
+		for _, function := range current.VFs {
+			actual[function.Index] = function
 		}
+
+		entries := make(map[string]vfAssignment, len(current.Desired.VFs))
+		for _, desired := range current.Desired.VFs {
+			function, ok := actual[desired.Index]
+			matches = matches && vfMatchesRuntime(desired, function, ok)
+			entries[strconv.FormatInt(desired.Index, decimalBase)] = vfAssignment{
+				MAC:    types.StringValue(desired.MAC),
+				Driver: types.StringValue(desired.Driver),
+				Ifname: optionalNetworkString(desired.Ifname),
+			}
+		}
+
+		vfs, diagnostics := types.MapValueFrom(ctx, vfDesiredType, entries)
+		diags.Append(diagnostics...)
+		m.VFs = vfs
+	} else {
+		m.VFs = types.MapNull(vfDesiredType)
 	}
 
-	vfs, diagnostics := types.MapValueFrom(ctx, vfDesiredType, entries)
-	diags.Append(diagnostics...)
-	m.VFs = vfs
 	m.ActualVFs = actualVFMap(ctx, current, diags)
 	m.NumVFs = types.Int64Value(current.Desired.NumVFs)
 	m.TotalVFs = types.Int64Value(current.TotalVFs)
@@ -346,7 +414,9 @@ func (r *hostSRIOVResource) Read(
 		return
 	}
 
-	state.observe(ctx, current, &resp.Diagnostics)
+	importing := state.NumVFs.IsNull()
+	manageVFs := importing || !state.VFs.IsNull()
+	state.observe(ctx, current, manageVFs, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -361,11 +431,10 @@ func (r *hostSRIOVResource) Delete(
 		return
 	}
 
-	if err := r.data.client.DeleteSRIOV(
-		ctx,
-		state.Node.ValueString(),
-		state.Ifname.ValueString(),
-	); err != nil {
+	node, name := state.Node.ValueString(), state.Ifname.ValueString()
+	defer r.data.hostTargetLocks.lock(node, sriovLockTarget(name))()
+
+	if err := r.data.client.DeleteSRIOV(ctx, node, name); err != nil {
 		resp.Diagnostics.AddError("Remove SR-IOV configuration", err.Error())
 	}
 }
@@ -383,12 +452,21 @@ func (r *hostSRIOVResource) apply(
 		return
 	}
 
-	desired := model.declaration(ctx, diags)
-	if diags.HasError() {
-		return
+	manageVFs := !model.VFs.IsNull()
+	desired := transport.SRIOVDeclaration{
+		NumVFs: model.NumVFs.ValueInt64(),
+		VFs:    []transport.VFDeclaration{},
+	}
+	if manageVFs {
+		desired = model.declaration(ctx, diags)
+		if diags.HasError() {
+			return
+		}
 	}
 
 	node, name := model.Node.ValueString(), model.Ifname.ValueString()
+	defer r.data.hostTargetLocks.lock(node, sriovLockTarget(name))()
+
 	current, err := r.data.client.ReadSRIOV(ctx, node, name)
 	if err != nil {
 		diags.AddError("Read SR-IOV adapter", err.Error())
@@ -414,6 +492,13 @@ func (r *hostSRIOVResource) apply(
 		return
 	}
 
+	if !manageVFs {
+		desired.VFs = preservedVFs(current.Desired, desired.NumVFs, name, diags)
+		if diags.HasError() {
+			return
+		}
+	}
+
 	current, err = r.data.client.SetSRIOV(ctx, node, name, desired)
 	if err != nil {
 		diags.AddError("Apply SR-IOV configuration", err.Error())
@@ -430,7 +515,7 @@ func (r *hostSRIOVResource) apply(
 		return
 	}
 
-	model.observe(ctx, current, diags)
+	model.observe(ctx, current, manageVFs, diags)
 	if !model.Reconciled.ValueBool() {
 		diags.AddError(
 			"Verify SR-IOV adapter",
