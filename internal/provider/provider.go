@@ -362,6 +362,7 @@ func (p *pveguestProvider) Resources(_ context.Context) []func() resource.Resour
 		func() resource.Resource { return newHostMasqueradeResource() },
 		func() resource.Resource { return &hostEthernetResource{} },
 		func() resource.Resource { return &hostSRIOVResource{} },
+		func() resource.Resource { return &hostSRIOVVFResource{} },
 		func() resource.Resource { return &guestNetworkResource{} },
 		newHostArtifactResource,
 		newHostSecretResource,
