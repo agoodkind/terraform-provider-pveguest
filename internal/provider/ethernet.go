@@ -26,15 +26,16 @@ import (
 )
 
 const (
-	networkNameField    = "name"
-	networkMACField     = "mac"
-	vfDriverField       = "driver"
-	networkIfnameField  = "ifname"
-	deleteNetworkAction = "delete"
-	networkStatusAction = "status"
-	minimumNetworkMTU   = 1280
-	maximumHostMTU      = 65520
-	maximumGuestMTU     = 65535
+	networkNameField      = "name"
+	networkAutostartField = "autostart"
+	networkMACField       = "mac"
+	vfDriverField         = "driver"
+	networkIfnameField    = "ifname"
+	deleteNetworkAction   = "delete"
+	networkStatusAction   = "status"
+	minimumNetworkMTU     = 1280
+	maximumHostMTU        = 65520
+	maximumGuestMTU       = 65535
 )
 
 var (
@@ -134,7 +135,7 @@ func (r *hostEthernetResource) Schema(
 					int64validator.Between(minimumNetworkMTU, maximumHostMTU),
 				},
 			},
-			"autostart": schema.BoolAttribute{
+			networkAutostartField: schema.BoolAttribute{
 				Required: true,
 			},
 			"comments": optionalEthernetText("Interface comments."),

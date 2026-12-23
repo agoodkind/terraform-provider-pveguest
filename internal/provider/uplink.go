@@ -89,19 +89,23 @@ func hostPortAttribute() schema.StringAttribute {
 	}
 }
 
-func newHostBridgeResource() *hostNetworkResource[transport.HostBridge] {
+func hostPortNameAttribute() schema.StringAttribute {
 	name := hostPortAttribute()
 	name.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 
+	return name
+}
+
+func newHostBridgeResource() *hostNetworkResource[transport.HostBridge] {
 	return &hostNetworkResource[transport.HostBridge]{
 		suffix:      "_host_network_bridge",
 		description: "Stages a single-port uplink in interfaces.d. Use change_id to trigger the Proxmox network applier.",
 		newModel:    func() hostNetworkModel[transport.HostBridge] { return &bridgeModel{} },
 		attributes: map[string]schema.Attribute{
-			networkNameField: name,
-			"port":           hostPortAttribute(),
-			"autostart":      schema.BoolAttribute{Required: true},
-			"dhcp4":          schema.BoolAttribute{Required: true},
+			networkNameField:      hostPortNameAttribute(),
+			"port":                hostPortAttribute(),
+			networkAutostartField: schema.BoolAttribute{Required: true},
+			"dhcp4":               schema.BoolAttribute{Required: true},
 			"slaac": schema.BoolAttribute{
 				Required:    true,
 				Description: "Enable automatic IPv6 addressing while forwarding.",
@@ -239,7 +243,7 @@ func (r *hostNetworkResource[T]) Schema(
 		nodeAttributeName: guestAttributes()[nodeAttributeName],
 		changeIDField: schema.StringAttribute{
 			Computed:    true,
-			Description: "Changes after a verified write. Use this value to trigger activation.",
+			Description: "Changes after the provider verifies a write.",
 		},
 	}
 	maps.Copy(attributes, r.attributes)
@@ -255,7 +259,7 @@ func (r *hostNetworkResource[T]) ImportState(
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
-	if _, bridge := r.attributes[networkNameField]; bridge {
+	if _, named := r.attributes[networkNameField]; named {
 		importNodeInterface(ctx, req, resp, networkNameField)
 
 		return

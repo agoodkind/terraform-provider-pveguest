@@ -67,6 +67,22 @@ type networkCase struct {
 func TestHostNetworkLifecycle(t *testing.T) {
 	cases := []networkCase{
 		{
+			resource: "pveguest_host_ethernet",
+			path:     "ethernet/lan-0",
+			id:       "pve:lan-0",
+			initial:  `{"autostart":0}`,
+			desired:  `{"node":"pve","name":"lan-0","cidr":"192.0.2.4/24","autostart":true,"change_id":null}`,
+			wire:     `{"cidr":"192.0.2.4/24","autostart":1}`,
+		},
+		{
+			resource: "pveguest_host_ethernet",
+			path:     "ethernet/ens1f1",
+			id:       "pve:ens1f1",
+			initial:  `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::4/64","gateway":"192.0.2.1","autostart":0}`,
+			desired:  `{"node":"pve","name":"ens1f1","cidr":"192.0.2.4/24","cidr6":"2001:db8::5/64","gateway":"192.0.2.1","autostart":true,"change_id":null}`,
+			wire:     `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::5/64","gateway":"192.0.2.1","autostart":1}`,
+		},
+		{
 			resource: "pveguest_host_network_bridge",
 			path:     "bridges/vmbr0",
 			id:       "pve:vmbr0",
@@ -192,10 +208,60 @@ func exerciseHostNetwork(t *testing.T, tc networkCase) {
 		}
 	}
 
+	empty := &tfprotov6.DynamicValue{JSON: []byte("null")}
+	removed, err := server.ApplyResourceChange(
+		ctx,
+		&tfprotov6.ApplyResourceChangeRequest{
+			TypeName:     tc.resource,
+			PriorState:   updated.NewState,
+			PlannedState: empty,
+			Config:       empty,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(removed.Diagnostics) > 0 {
+		t.Fatal(removed.Diagnostics[0].Detail)
+	}
+
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	if api.writes != 1 || !sameNetworkFields(t, api.data, tc.wire) {
 		t.Fatalf("got %d writes with %s, want one write with %s", api.writes, api.data, tc.wire)
+	}
+}
+
+func TestEthernetRequiresImport(t *testing.T) {
+	api := &hostNetworkAPI{
+		path: hostNetworkPrefix + "ethernet/ens1f1",
+		data: `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::4/64","gateway":"192.0.2.1","autostart":1}`,
+	}
+	httpServer := httptest.NewServer(api)
+	defer httpServer.Close()
+	server := configuredOptionsServer(t, httpServer.URL)
+	config := &tfprotov6.DynamicValue{
+		JSON: []byte(
+			`{"node":"pve","name":"ens1f1","cidr":"192.0.2.4/24","cidr6":"2001:db8::4/64","gateway":"192.0.2.1","autostart":true,"change_id":null}`,
+		),
+	}
+	result, err := server.ApplyResourceChange(
+		t.Context(),
+		&tfprotov6.ApplyResourceChangeRequest{
+			TypeName:     "pveguest_host_ethernet",
+			PriorState:   &tfprotov6.DynamicValue{JSON: []byte("null")},
+			PlannedState: config,
+			Config:       config,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(result.Diagnostics) != 1 ||
+		result.Diagnostics[0].Summary != "Import the Ethernet interface" {
+		t.Fatalf("expected an import request for a matching port, got %v", result.Diagnostics)
 	}
 }
 

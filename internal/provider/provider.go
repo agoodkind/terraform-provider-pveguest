@@ -357,6 +357,7 @@ func (p *pveguestProvider) Resources(_ context.Context) []func() resource.Resour
 		newSysrepoModuleResource,
 		newSysrepoDataResource,
 		newHostKernelModulesResource,
+		func() resource.Resource { return newScopedEthernetResource() },
 		func() resource.Resource { return newHostBridgeResource() },
 		func() resource.Resource { return newHostDHCPResource() },
 		func() resource.Resource { return newHostMasqueradeResource() },

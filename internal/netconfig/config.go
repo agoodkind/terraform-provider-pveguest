@@ -61,13 +61,9 @@ var errNetworkConfig = errors.New("invalid guest network configuration")
 //
 // Example:
 //
-//	edits, err := settings.Plan(Ifupdown, files, false)
-//	if err != nil {
-//		return err
+//	map[string]string{
+//		"/etc/network/interfaces": "auto lo\niface lo inet loopback\n",
 //	}
-//	// edits["/etc/network/interfaces"].After adds:
-//	// source /etc/network/pveguest/eth0
-//	fmt.Println(*edits["/etc/network/interfaces"].After)
 func (s Settings) Plan(
 	backend Backend,
 	files map[string]string,
