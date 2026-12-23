@@ -65,6 +65,7 @@ func TestHostKernelModulesReadDropsModuleThatIsNotLoaded(t *testing.T) {
 			"insecure":  tftypes.Bool,
 			"node_name": tftypes.String,
 
+			"ethernet_api":      tftypes.String,
 			"max_exec_requests": tftypes.Number,
 		},
 	}
@@ -76,6 +77,7 @@ func TestHostKernelModulesReadDropsModuleThatIsNotLoaded(t *testing.T) {
 			"insecure":  tftypes.NewValue(tftypes.Bool, nil),
 			"node_name": tftypes.NewValue(tftypes.String, nil),
 
+			"ethernet_api":      tftypes.NewValue(tftypes.String, nil),
 			"max_exec_requests": tftypes.NewValue(tftypes.Number, nil),
 		},
 	)

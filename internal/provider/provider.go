@@ -36,16 +36,23 @@ type providerModel struct {
 	SMTP2GOAPIURL types.String `tfsdk:"smtp2go_api_url"`
 }
 
+const (
+	standardEthernetAPI = "standard"
+	scopedEthernetAPI   = "scoped"
+)
+
 type nodeModel struct {
-	Endpoint types.String `tfsdk:"endpoint"`
-	APIToken types.String `tfsdk:"api_token"`
-	Insecure types.Bool   `tfsdk:"insecure"`
-	NodeName types.String `tfsdk:"node_name"`
+	EthernetAPI types.String `tfsdk:"ethernet_api"`
+	Endpoint    types.String `tfsdk:"endpoint"`
+	APIToken    types.String `tfsdk:"api_token"`
+	Insecure    types.Bool   `tfsdk:"insecure"`
+	NodeName    types.String `tfsdk:"node_name"`
 
 	MaxExecRequests types.Int64 `tfsdk:"max_exec_requests"`
 }
 
 type providerData struct {
+	scopedEthernet  map[string]bool
 	client          *transport.Client
 	aptLocks        *guestLocks
 	sysrepoLocks    *guestLocks
@@ -187,6 +194,14 @@ func (p *pveguestProvider) Schema(
 							Optional:    true,
 							Description: "Skips TLS certificate verification. The default is false.",
 						},
+						"ethernet_api": schema.StringAttribute{
+							Optional: true,
+							Description: "The standard API stages Ethernet changes. " +
+								"The scoped API applies changes to one port immediately. Defaults to standard.",
+							Validators: []validator.String{
+								stringvalidator.OneOf(standardEthernetAPI, scopedEthernetAPI),
+							},
+						},
 						"max_exec_requests": schema.Int64Attribute{
 							Optional:    true,
 							Description: "This setting limits concurrent guest commands for this node configuration. The default is 4, and the minimum is 1.",
@@ -240,14 +255,14 @@ func (p *pveguestProvider) Configure(
 	}
 
 	nodes := make(map[string]transport.NodeConfig, len(nodeModels))
+	scoped := make(map[string]bool, len(nodeModels))
+
 	for name, model := range nodeModels {
-		if model.Endpoint.IsUnknown() || model.APIToken.IsUnknown() || model.Insecure.IsUnknown() ||
-			model.NodeName.IsUnknown() || model.MaxExecRequests.IsUnknown() {
+		if !model.known() {
 			resp.Diagnostics.AddError(
 				"Unknown provider configuration",
 				fmt.Sprintf(
-					"The endpoint, api_token, insecure, node_name, and max_exec_requests arguments "+
-						"of node %q must be known when the provider is configured.",
+					"All configured arguments of node %q must be known when the provider is configured.",
 					name,
 				),
 			)
@@ -255,6 +270,7 @@ func (p *pveguestProvider) Configure(
 			return
 		}
 
+		scoped[name] = model.EthernetAPI.ValueString() == scopedEthernetAPI
 		nodes[name] = transport.NodeConfig{
 			Endpoint: model.Endpoint.ValueString(),
 			APIToken: model.APIToken.ValueString(),
@@ -299,6 +315,7 @@ func (p *pveguestProvider) Configure(
 	}
 
 	data := &providerData{
+		scopedEthernet:  scoped,
 		client:          client,
 		aptLocks:        &guestLocks{locks: make(map[transport.Guest]*sync.Mutex)},
 		sysrepoLocks:    &guestLocks{locks: make(map[transport.Guest]*sync.Mutex)},
@@ -310,6 +327,15 @@ func (p *pveguestProvider) Configure(
 	}
 	resp.ResourceData = data
 	resp.DataSourceData = data
+}
+
+func (model nodeModel) known() bool {
+	return !model.Endpoint.IsUnknown() &&
+		!model.APIToken.IsUnknown() &&
+		!model.Insecure.IsUnknown() &&
+		!model.NodeName.IsUnknown() &&
+		!model.MaxExecRequests.IsUnknown() &&
+		!model.EthernetAPI.IsUnknown()
 }
 
 func knownProviderConfiguration(config providerModel, resp *provider.ConfigureResponse) bool {
@@ -357,7 +383,7 @@ func (p *pveguestProvider) Resources(_ context.Context) []func() resource.Resour
 		newSysrepoModuleResource,
 		newSysrepoDataResource,
 		newHostKernelModulesResource,
-		func() resource.Resource { return newScopedEthernetResource() },
+		func() resource.Resource { return &hostEthernetResource{legacyScoped: true} },
 		func() resource.Resource { return newHostBridgeResource() },
 		func() resource.Resource { return newHostDHCPResource() },
 		func() resource.Resource { return newHostMasqueradeResource() },

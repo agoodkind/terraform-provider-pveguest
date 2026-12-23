@@ -71,6 +71,24 @@ func configuredProviderServer(
 	smtp2goAPIURL tftypes.Value,
 ) tfprotov6.ProviderServer {
 	t.Helper()
+
+	return configuredNodeServer(
+		t,
+		endpoint,
+		smtp2goAPIKey,
+		smtp2goAPIURL,
+		tftypes.NewValue(tftypes.String, nil),
+	)
+}
+
+func configuredNodeServer(
+	t *testing.T,
+	endpoint string,
+	smtp2goAPIKey tftypes.Value,
+	smtp2goAPIURL tftypes.Value,
+	ethernetAPI tftypes.Value,
+) tfprotov6.ProviderServer {
+	t.Helper()
 	ctx := context.Background()
 	server, err := providerserver.NewProtocol6WithError(provider.New("test")())()
 	if err != nil {
@@ -90,6 +108,7 @@ func configuredProviderServer(
 			"insecure":  tftypes.Bool,
 			"node_name": tftypes.String,
 
+			"ethernet_api":      tftypes.String,
 			"max_exec_requests": tftypes.Number,
 		},
 	}
@@ -101,6 +120,7 @@ func configuredProviderServer(
 			"insecure":  tftypes.NewValue(tftypes.Bool, nil),
 			"node_name": tftypes.NewValue(tftypes.String, nil),
 
+			"ethernet_api":      ethernetAPI,
 			"max_exec_requests": tftypes.NewValue(tftypes.Number, nil),
 		},
 	)

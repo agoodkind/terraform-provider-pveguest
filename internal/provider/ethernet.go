@@ -74,8 +74,11 @@ func importNodeInterface(
 }
 
 type (
-	hostEthernetResource struct{ data *providerData }
-	hostEthernetModel    struct {
+	hostEthernetResource struct {
+		data         *providerData
+		legacyScoped bool
+	}
+	hostEthernetModel struct {
 		Node      types.String `tfsdk:"node"`
 		Name      types.String `tfsdk:"name"`
 		CIDR      types.String `tfsdk:"cidr"`
@@ -97,6 +100,9 @@ func (r *hostEthernetResource) Metadata(
 	resp *resource.MetadataResponse,
 ) {
 	resp.TypeName = req.ProviderTypeName + "_host_network_interface"
+	if r.legacyScoped {
+		resp.TypeName = req.ProviderTypeName + "_host_ethernet"
+	}
 }
 
 func (r *hostEthernetResource) Configure(
@@ -113,7 +119,7 @@ func (r *hostEthernetResource) Schema(
 	resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		Description: "Stages Ethernet settings for the node network applier. Import existing stanzas before changing them.",
+		Description: "Manage a physical Ethernet port through the node's configured Ethernet API.",
 		Attributes: map[string]schema.Attribute{
 			"method": schema.StringAttribute{
 				Computed:    true,
@@ -141,9 +147,12 @@ func (r *hostEthernetResource) Schema(
 			"comments": optionalEthernetText("Interface comments."),
 			"change_id": schema.StringAttribute{
 				Computed:    true,
-				Description: "Changes after each staged write. Use this value in proxmox_network_applier triggers.",
+				Description: "Changes after a write. Only the standard API needs a separate network applier.",
 			},
 		},
+	}
+	if r.legacyScoped {
+		resp.Schema.DeprecationMessage = "Use pveguest_host_network_interface with ethernet_api set to scoped."
 	}
 }
 
@@ -180,6 +189,14 @@ func (r *hostEthernetResource) ModifyPlan(
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &model)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	if r.data != nil && r.scoped(model.Node.ValueString()) {
+		if err := checkScopedFields(model); err != nil {
+			resp.Diagnostics.AddError("Unsupported scoped Ethernet setting", err.Error())
+
+			return
+		}
 	}
 
 	v4, v6 := desiredEthernetMethod(model.CIDR), desiredEthernetMethod(model.CIDR6)
@@ -301,11 +318,7 @@ func (r *hostEthernetResource) Read(
 		return
 	}
 
-	current, err := r.data.client.ReadEthernet(
-		ctx,
-		state.Node.ValueString(),
-		state.Name.ValueString(),
-	)
+	current, err := r.readEthernet(ctx, state.Node.ValueString(), state.Name.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Read Ethernet interface", err.Error())
 
@@ -338,7 +351,11 @@ func (r *hostEthernetResource) Delete(
 	}
 
 	node, name := state.Node.ValueString(), state.Name.ValueString()
-	current, err := r.data.client.ReadEthernet(ctx, node, name)
+	if r.scoped(node) {
+		return
+	}
+
+	current, err := r.readEthernet(ctx, node, name)
 	if err != nil {
 		resp.Diagnostics.AddError("Read Ethernet interface", err.Error())
 
@@ -366,20 +383,14 @@ func (r *hostEthernetResource) stage(
 	}
 
 	node, name := model.Node.ValueString(), model.Name.ValueString()
-	current, err := r.data.client.ReadEthernet(ctx, node, name)
-	if err != nil {
-		diags.AddError("Read physical Ethernet interface", err.Error())
+	defer r.data.hostTargetLocks.lock(node, "host-network")()
 
-		return
-	}
+	if creating {
+		if err := r.requireNewPort(ctx, node, name); err != nil {
+			diags.AddError("Import existing Ethernet configuration", err.Error())
 
-	if creating && current.Configured {
-		diags.AddError(
-			"Import existing Ethernet configuration",
-			fmt.Sprintf("Import %s:%s before changing it.", node, name),
-		)
-
-		return
+			return
+		}
 	}
 
 	desired := transport.EthernetSettings{
@@ -397,15 +408,9 @@ func (r *hostEthernetResource) stage(
 		return
 	}
 
-	if err := r.data.client.StageEthernet(ctx, node, name, desired); err != nil {
-		diags.AddError("Stage Ethernet interface", err.Error())
-
-		return
-	}
-
-	current, err = r.data.client.ReadEthernet(ctx, node, name)
+	current, err := r.writeEthernet(ctx, node, name, desired)
 	if err != nil {
-		diags.AddError("Read staged Ethernet interface", err.Error())
+		diags.AddError("Configure Ethernet interface", err.Error())
 
 		return
 	}
