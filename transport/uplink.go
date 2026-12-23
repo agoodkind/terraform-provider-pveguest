@@ -19,14 +19,7 @@ type NetworkFlag bool
 //
 // Example:
 //
-//	var policy HostDHCP
-//	if err := policy.Wait.UnmarshalJSON([]byte("1")); err != nil {
-//		return err
-//	}
-//	if policy.Wait {
-//		fmt.Println("A slow DHCP server can delay network startup.")
-//	}
-//	// Output: A slow DHCP server can delay network startup.
+//	1
 func (value *NetworkFlag) UnmarshalJSON(data []byte) error {
 	return (*flag)(value).UnmarshalJSON(data)
 }
@@ -38,19 +31,22 @@ func (value *NetworkFlag) UnmarshalJSON(data []byte) error {
 //
 // Example:
 //
-//	policy := HostDHCP{Wait: false, UseDNS: false}
-//	data, err := json.Marshal(policy)
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(string(data))
-//	// Output: {"wait":0,"use_dns":0}
+//	{"wait":0,"use_dns":0}
 func (value NetworkFlag) MarshalJSON() ([]byte, error) {
 	if value {
 		return []byte("1"), nil
 	}
 
 	return []byte("0"), nil
+}
+
+// HostEthernet sets optional static addresses on a port.
+type HostEthernet struct {
+	CIDR      string      `json:"cidr,omitempty"`
+	CIDR6     string      `json:"cidr6,omitempty"`
+	Gateway   string      `json:"gateway,omitempty"`
+	Gateway6  string      `json:"gateway6,omitempty"`
+	Autostart NetworkFlag `json:"autostart"`
 }
 
 // HostBridge configures a single-port uplink in interfaces.d.
@@ -80,9 +76,13 @@ type HostMasquerade struct {
 
 // HostNetworkSettings limits requests to supported network options.
 type HostNetworkSettings interface {
-	HostBridge | HostDHCP | HostMasquerade
+	HostBridge | HostDHCP | HostMasquerade | HostEthernet
 	endpoint(name string) (string, string)
 	fields() []string
+}
+
+func (HostEthernet) fields() []string {
+	return []string{"autostart"}
 }
 
 func (HostBridge) fields() []string {
@@ -95,6 +95,10 @@ func (HostDHCP) fields() []string {
 
 func (HostMasquerade) fields() []string {
 	return []string{"interface", "table_name", "ipv4_cidr", "ipv6_cidr", "conntrack_zone"}
+}
+
+func (HostEthernet) endpoint(name string) (string, string) {
+	return "host-network/ethernet", name
 }
 
 func (HostBridge) endpoint(name string) (string, string) {
@@ -114,23 +118,19 @@ var errIncompleteNetwork = errors.New("incomplete host network configuration")
 // ReadHostNetwork reads the settings a node has saved for a network resource.
 //
 // It returns nil without an error when the node lacks that configuration.
-// Only bridge lookups require an interface name.
+// Bridge and Ethernet port lookups require an interface name.
 //
-// On the host suburban, guests share the address of the external bridge.
-// This lookup identifies the guest networks that use that bridge.
+// This Ethernet port reports both static addresses and its IPv4 gateway.
+// The node starts this port at boot.
 //
 // Example:
 //
-//	rules, err := ReadHostNetwork[HostMasquerade](ctx, client, "suburban", "")
-//	if err != nil {
-//		return err
+//	&HostEthernet{
+//		CIDR: "192.0.2.4/24",
+//		CIDR6: "2001:db8::4/64",
+//		Gateway: "192.0.2.1",
+//		Autostart: true,
 //	}
-//	if rules == nil {
-//		return errors.New("suburban lacks address translation rules")
-//	}
-//	fmt.Printf("Guests on %s and %s share the address of %s.\n",
-//		rules.IPv4CIDR, rules.IPv6CIDR, rules.Interface)
-//	// Output: Guests on 10.240.0.0/16 and fd00::/56 share the address of vmbr0.
 func ReadHostNetwork[T HostNetworkSettings](
 	ctx context.Context,
 	client *Client,
@@ -181,33 +181,15 @@ func ReadHostNetwork[T HostNetworkSettings](
 }
 
 // StageHostNetwork saves network settings on a node.
+// The node applies Ethernet port changes immediately.
 //
-// The external bridge on suburban already obtains an IPv4 address from
-// the router. This change enables automatic IPv6 addressing on the same
-// port. The new settings take effect when the node reloads networking.
+// The node activates bridge changes when it reloads networking.
+// This bridge requests an IPv4 lease and uses router advertisements
+// to configure its IPv6 address.
 //
 // Example:
 //
-//	bridge, err := ReadHostNetwork[HostBridge](ctx, client, "suburban", "vmbr0")
-//	if err != nil {
-//		return err
-//	}
-//	if bridge == nil {
-//		return errors.New("suburban lacks the vmbr0 bridge")
-//	}
-//	bridge.SLAAC = true
-//	if err := StageHostNetwork(ctx, client, "suburban", "vmbr0", *bridge); err != nil {
-//		return err
-//	}
-//	saved, err := ReadHostNetwork[HostBridge](ctx, client, "suburban", "vmbr0")
-//	if err != nil {
-//		return err
-//	}
-//	if saved == nil || !saved.SLAAC || !saved.DHCP4 {
-//		return errors.New("vmbr0 needs automatic addressing for both IP versions")
-//	}
-//	fmt.Printf("The bridge on %s will configure both addresses automatically.\n", saved.Port)
-//	// Output: The bridge on nic1 will configure both addresses automatically.
+//	HostBridge{Port: "nic1", Autostart: true, DHCP4: true, SLAAC: true}
 func StageHostNetwork[T HostNetworkSettings](
 	ctx context.Context,
 	client *Client,

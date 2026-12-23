@@ -67,12 +67,7 @@ func parseSRIOVInteger(number *json.Number) (int64, bool) {
 //
 // Example:
 //
-//	var state SRIOVState
-//	err := state.UnmarshalJSON([]byte(`{"numvfs":2,"totalvfs":8,"vfs":[]}`))
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(state.NumVFs, state.TotalVFs) // 2 8
+//	{"numvfs":0,"totalvfs":8,"vfs":[]}
 func (state *SRIOVState) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		NumVFs   *json.Number `json:"numvfs"`
@@ -169,11 +164,7 @@ func (state *SRIOVState) UnmarshalJSON(data []byte) error {
 //
 // Example:
 //
-//	state, err := client.ReadSRIOV(ctx, node, "eno2")
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(state.NumVFs, len(state.VFs))
+//	SRIOVState{NumVFs: 0, TotalVFs: 8, VFs: []VFState{}}
 func (client *Client) ReadSRIOV(ctx context.Context, node, name string) (SRIOVState, error) {
 	return client.sriovState(ctx, node, name, http.MethodGet, nil)
 }
@@ -185,11 +176,12 @@ func (client *Client) ReadSRIOV(ctx context.Context, node, name string) (SRIOVSt
 //
 // Example:
 //
-//	observed, err := client.SetSRIOV(ctx, node, "eno2", declaration)
-//	if err != nil {
-//		return err
+//	SRIOVDeclaration{
+//		NumVFs: 1,
+//		VFs: []VFDeclaration{
+//			{Index: 0, MAC: "02:00:00:00:00:01", Driver: "vfio-pci"},
+//		},
 //	}
-//	fmt.Println(observed.NumVFs)
 func (client *Client) SetSRIOV(
 	ctx context.Context,
 	node string,
@@ -235,10 +227,7 @@ func (client *Client) sriovState(
 //
 // Example:
 //
-//	err := client.DeleteSRIOV(ctx, node, "eno2")
-//	if err != nil {
-//		return err
-//	}
+//	"eno2"
 func (client *Client) DeleteSRIOV(ctx context.Context, node, name string) error {
 	_, err := client.hostNetworkCall(ctx, node, "sriov", name, http.MethodDelete, nil)
 

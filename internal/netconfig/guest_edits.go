@@ -15,11 +15,7 @@ import (
 //
 // Example:
 //
-//	edits, err := settings.GuestEdits(ctx, Netplan, false, read)
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(len(edits)) // count of Netplan and networkd files to update
+//	Settings{Name: "eth0", MAC: "02:00:00:00:00:01", DHCP4: true}
 func (s Settings) GuestEdits(
 	ctx context.Context,
 	backend Backend,
