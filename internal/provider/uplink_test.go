@@ -56,12 +56,14 @@ func (api *hostNetworkAPI) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 type networkCase struct {
-	resource string
-	path     string
-	id       string
-	initial  string
-	desired  string
-	wire     string
+	ethernetAPI   string
+	wantAutostart bool
+	resource      string
+	path          string
+	id            string
+	initial       string
+	desired       string
+	wire          string
 }
 
 func TestHostNetworkLifecycle(t *testing.T) {
@@ -70,25 +72,28 @@ func TestHostNetworkLifecycle(t *testing.T) {
 			resource: "pveguest_host_ethernet",
 			path:     "ethernet/lan-0",
 			id:       "pve:lan-0",
-			initial:  `{"autostart":0}`,
+			initial:  `{"autostart":"0"}`,
 			desired:  `{"node":"pve","name":"lan-0","cidr":"192.0.2.4/24","autostart":true,"change_id":null}`,
 			wire:     `{"cidr":"192.0.2.4/24","autostart":1}`,
 		},
 		{
-			resource: "pveguest_host_ethernet",
-			path:     "ethernet/ens1f1",
-			id:       "pve:ens1f1",
-			initial:  `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::4/64","gateway":"192.0.2.1","autostart":0}`,
-			desired:  `{"node":"pve","name":"ens1f1","cidr":"192.0.2.4/24","cidr6":"2001:db8::5/64","gateway":"192.0.2.1","autostart":true,"change_id":null}`,
-			wire:     `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::5/64","gateway":"192.0.2.1","autostart":1}`,
+			resource:      "pveguest_host_network_interface",
+			ethernetAPI:   "scoped",
+			wantAutostart: true,
+			path:          "ethernet/ens1f1",
+			id:            "pve:ens1f1",
+			initial:       `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::4/64","gateway":"192.0.2.1","autostart":"1"}`,
+			desired:       `{"node":"pve","name":"ens1f1","cidr":"192.0.2.4/24","cidr6":"2001:db8::5/64","gateway":"192.0.2.1","autostart":true,"change_id":null}`,
+			wire:          `{"cidr":"192.0.2.4/24","cidr6":"2001:db8::5/64","gateway":"192.0.2.1","autostart":1}`,
 		},
 		{
-			resource: "pveguest_host_network_bridge",
-			path:     "bridges/vmbr0",
-			id:       "pve:vmbr0",
-			initial:  `{"port":"nic1","autostart":1,"dhcp4":1,"slaac":0,"stp":0,"forward_delay":0}`,
-			desired:  `{"node":"pve","name":"vmbr0","port":"nic1","autostart":true,"dhcp4":true,"slaac":true,"stp":false,"forward_delay":0,"change_id":null}`,
-			wire:     `{"port":"nic1","autostart":1,"dhcp4":1,"slaac":1,"stp":0,"forward_delay":0}`,
+			resource:      "pveguest_host_network_bridge",
+			wantAutostart: true,
+			path:          "bridges/vmbr0",
+			id:            "pve:vmbr0",
+			initial:       `{"port":"nic1","autostart":1,"dhcp4":1,"slaac":0,"stp":0,"forward_delay":0}`,
+			desired:       `{"node":"pve","name":"vmbr0","port":"nic1","autostart":true,"dhcp4":true,"slaac":true,"stp":false,"forward_delay":0,"change_id":null}`,
+			wire:          `{"port":"nic1","autostart":1,"dhcp4":1,"slaac":1,"stp":0,"forward_delay":0}`,
 		},
 		{
 			resource: "pveguest_host_dhcp",
@@ -117,13 +122,24 @@ func TestHostNetworkLifecycle(t *testing.T) {
 	}
 }
 
+func networkServer(t *testing.T, endpoint, mode string) tfprotov6.ProviderServer {
+	t.Helper()
+	if mode == "" {
+		return configuredOptionsServer(t, endpoint)
+	}
+
+	unset := tftypes.NewValue(tftypes.String, nil)
+
+	return configuredNodeServer(t, endpoint, unset, unset, tftypes.NewValue(tftypes.String, mode))
+}
+
 func exerciseHostNetwork(t *testing.T, tc networkCase) {
 	t.Helper()
 	ctx := t.Context()
 	api := &hostNetworkAPI{path: hostNetworkPrefix + tc.path, data: tc.initial}
 	httpServer := httptest.NewServer(api)
 	defer httpServer.Close()
-	server := configuredOptionsServer(t, httpServer.URL)
+	server := networkServer(t, httpServer.URL, tc.ethernetAPI)
 	schema, err := server.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +182,11 @@ func exerciseHostNetwork(t *testing.T, tc networkCase) {
 	}
 	prior := read(imported.ImportedResources[0].State)
 	state := networkAttributes(t, prior, typ)
+	if value, ok := state["autostart"]; ok &&
+		!value.Equal(tftypes.NewValue(tftypes.Bool, tc.wantAutostart)) {
+		t.Fatalf("imported autostart = %v, want %v", value, tc.wantAutostart)
+	}
+
 	if !state["change_id"].Equal(tftypes.NewValue(tftypes.String, "imported")) {
 		t.Fatal("import did not initialize change_id")
 	}
@@ -202,6 +223,14 @@ func exerciseHostNetwork(t *testing.T, tc networkCase) {
 	}
 
 	desired["change_id"] = got["change_id"]
+	if _, ok := got["method"]; ok {
+		desired["method"] = tftypes.NewValue(tftypes.String, "static")
+		desired["method6"] = tftypes.NewValue(tftypes.String, "manual")
+		if !desired["cidr6"].IsNull() {
+			desired["method6"] = tftypes.NewValue(tftypes.String, "static")
+		}
+	}
+
 	for key, expected := range desired {
 		if !got[key].Equal(expected) {
 			t.Errorf("read %s = %v, want %v", key, got[key], expected)
@@ -260,7 +289,7 @@ func TestEthernetRequiresImport(t *testing.T) {
 	}
 
 	if len(result.Diagnostics) != 1 ||
-		result.Diagnostics[0].Summary != "Import the Ethernet interface" {
+		result.Diagnostics[0].Summary != "Import existing Ethernet configuration" {
 		t.Fatalf("expected an import request for a matching port, got %v", result.Diagnostics)
 	}
 }
@@ -318,6 +347,7 @@ func TestHostDHCPCreate(t *testing.T) {
 		{"retry after successful PUT", `{"wait":0,"use_dns":0}`, false, false, 0},
 		{"unmanaged change needs import", `{"wait":1,"use_dns":1}`, false, true, 0},
 		{"missing setting", `{"wait":0}`, false, true, 0},
+		{"invalid flag", `{"wait":"2","use_dns":0}`, false, true, 0},
 		{"server discards write", "null", true, true, 1},
 	} {
 		t.Run(
@@ -371,5 +401,98 @@ func TestHostDHCPCreate(t *testing.T) {
 				}
 			},
 		)
+	}
+}
+
+func TestStandardEthernetRefreshPreservesReloadTrigger(t *testing.T) {
+	const resource = "pveguest_host_network_interface"
+
+	for _, port := range []struct {
+		name string
+		data string
+	}{
+		{
+			"enp4s0",
+			`{"type":"eth","exists":1,"autostart":1,"priority":4,"method":"static","method6":"static","cidr":"192.0.2.4/24","cidr6":"2001:db8::4/64","gateway":"192.0.2.1"}`,
+		},
+		{
+			"enp2s0f0np0",
+			`{"type":"eth","exists":1,"autostart":1,"priority":7,"method":"manual","method6":"manual"}`,
+		},
+	} {
+		t.Run(
+			port.name,
+			func(t *testing.T) {
+				api := &hostNetworkAPI{
+					path: "/api2/json/nodes/pve/network/" + port.name,
+					data: port.data,
+				}
+				httpServer := httptest.NewServer(api)
+				defer httpServer.Close()
+				server := configuredOptionsServer(t, httpServer.URL)
+				schema, err := server.GetProviderSchema(
+					t.Context(),
+					&tfprotov6.GetProviderSchemaRequest{},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				prior := &tfprotov6.DynamicValue{
+					JSON: []byte(
+						fmt.Sprintf(`{"node":"pve","name":%q,"change_id":"existing"}`, port.name),
+					),
+				}
+				read, err := server.ReadResource(
+					t.Context(),
+					&tfprotov6.ReadResourceRequest{TypeName: resource, CurrentState: prior},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if len(read.Diagnostics) > 0 {
+					t.Fatal(read.Diagnostics[0].Detail)
+				}
+
+				state := networkAttributes(
+					t,
+					read.NewState,
+					schema.ResourceSchemas[resource].ValueType(),
+				)
+				if !state["change_id"].Equal(tftypes.NewValue(tftypes.String, "existing")) {
+					t.Fatal("refresh changed the network reload trigger")
+				}
+			},
+		)
+	}
+}
+
+func TestScopedEthernetDenied(t *testing.T) {
+	httpServer := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path != hostNetworkPrefix+"ethernet/eno1" {
+				t.Errorf("unexpected request to %s", req.URL.Path)
+			}
+
+			http.Error(w, "permission denied", http.StatusForbidden)
+		}),
+	)
+	defer httpServer.Close()
+
+	server := networkServer(t, httpServer.URL, "scoped")
+	result, err := server.ReadResource(
+		t.Context(),
+		&tfprotov6.ReadResourceRequest{
+			TypeName:     "pveguest_host_network_interface",
+			CurrentState: &tfprotov6.DynamicValue{JSON: []byte(`{"node":"pve","name":"eno1"}`)},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(result.Diagnostics) == 0 {
+		t.Fatal("denied Ethernet read succeeded")
 	}
 }

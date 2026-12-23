@@ -79,7 +79,7 @@ func (client *Client) ReadEthernet(ctx context.Context, node, name string) (Ethe
 		Gateway6   string      `json:"gateway6"`
 		MTU        json.Number `json:"mtu"`
 		Comments   string      `json:"comments"`
-		Autostart  flag        `json:"autostart"`
+		Autostart  NetworkFlag `json:"autostart"`
 		Type       string      `json:"type"`
 		Exists     flag        `json:"exists"`
 		Priority   int         `json:"priority"`

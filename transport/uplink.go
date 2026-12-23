@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 )
 
 // NetworkFlag encodes a host network option as a Proxmox numeric flag.
 type NetworkFlag bool
 
-// UnmarshalJSON reads a Proxmox flag as a number or a boolean.
+var errNetworkFlag = errors.New("invalid network flag: expected a boolean, 0 or 1")
+
+// UnmarshalJSON reads a network flag as a boolean, a number or a quoted digit.
 //
 // Proxmox reports 1 for the DHCP wait setting on this node.
 // The node waits for a lease before it finishes starting the interface.
@@ -21,7 +24,19 @@ type NetworkFlag bool
 //
 //	1
 func (value *NetworkFlag) UnmarshalJSON(data []byte) error {
-	return (*flag)(value).UnmarshalJSON(data)
+	text := string(data)
+	if text == `"0"` || text == `"1"` {
+		text = text[1:2]
+	}
+
+	parsed, err := strconv.ParseBool(text)
+	if err != nil {
+		return errNetworkFlag
+	}
+
+	*value = NetworkFlag(parsed)
+
+	return nil
 }
 
 // MarshalJSON writes a flag as 0 or 1 for the Proxmox API.

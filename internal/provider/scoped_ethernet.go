@@ -2,78 +2,31 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/agoodkind/terraform-provider-pveguest/transport"
 )
 
-type scopedEthernetModel struct {
-	Node      types.String `tfsdk:"node"`
-	Name      types.String `tfsdk:"name"`
-	CIDR      types.String `tfsdk:"cidr"`
-	CIDR6     types.String `tfsdk:"cidr6"`
-	Gateway   types.String `tfsdk:"gateway"`
-	Gateway6  types.String `tfsdk:"gateway6"`
-	Autostart types.Bool   `tfsdk:"autostart"`
-	ChangeID  types.String `tfsdk:"change_id"`
+func ethernetError(ctx context.Context, node, name, action string, err error) error {
+	slog.ErrorContext(ctx, action, "node", node, "interface", name, "err", err)
+
+	return fmt.Errorf("%s %s:%s: %w", action, node, name, err)
 }
 
-func (m *scopedEthernetModel) target() (string, string) {
-	return m.Node.ValueString(), m.Name.ValueString()
+func (r *hostEthernetResource) scoped(node string) bool {
+	return r.legacyScoped || r.data.scopedEthernet[node]
 }
 
-func (m *scopedEthernetModel) settings() transport.HostEthernet {
-	return transport.HostEthernet{
-		CIDR:      m.CIDR.ValueString(),
-		CIDR6:     m.CIDR6.ValueString(),
-		Gateway:   m.Gateway.ValueString(),
-		Gateway6:  m.Gateway6.ValueString(),
-		Autostart: transport.NetworkFlag(m.Autostart.ValueBool()),
-	}
-}
-
-func (m *scopedEthernetModel) observe(settings transport.HostEthernet) {
-	m.CIDR = optionalNetworkString(settings.CIDR)
-	m.CIDR6 = optionalNetworkString(settings.CIDR6)
-	m.Gateway = optionalNetworkString(settings.Gateway)
-	m.Gateway6 = optionalNetworkString(settings.Gateway6)
-	m.Autostart = types.BoolValue(bool(settings.Autostart))
-}
-
-type scopedEthernetResource struct {
-	hostNetworkResource[transport.HostEthernet]
-}
-
-func newScopedEthernetResource() *scopedEthernetResource {
-	return &scopedEthernetResource{
-		hostNetworkResource[transport.HostEthernet]{
-			suffix: "_host_ethernet",
-			description: "Import an existing physical port with optional static addresses. " +
-				"The node applies changes to that port immediately.",
-			newModel: func() hostNetworkModel[transport.HostEthernet] {
-				return &scopedEthernetModel{}
-			},
-			attributes: map[string]schema.Attribute{
-				networkNameField:      interfaceNameAttribute(),
-				"cidr":                optionalEthernetText("IPv4 address and prefix."),
-				"cidr6":               optionalEthernetText("IPv6 address and prefix."),
-				"gateway":             optionalEthernetText("IPv4 default gateway."),
-				"gateway6":            optionalEthernetText("IPv6 default gateway."),
-				networkAutostartField: schema.BoolAttribute{Required: true},
-			},
-		},
-	}
-}
-
-func (r *scopedEthernetResource) ValidateConfig(
+func (r *hostEthernetResource) ValidateConfig(
 	ctx context.Context,
 	req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse,
 ) {
-	var model scopedEthernetModel
+	var model hostEthernetModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &model)...)
 	if resp.Diagnostics.HasError() || model.CIDR.IsUnknown() || model.CIDR6.IsUnknown() {
 		return
@@ -89,13 +42,143 @@ func (r *scopedEthernetResource) ValidateConfig(
 	}
 }
 
-func (r *scopedEthernetResource) Create(
-	_ context.Context,
-	_ resource.CreateRequest,
-	resp *resource.CreateResponse,
-) {
-	resp.Diagnostics.AddError(
-		"Import the Ethernet interface",
-		"Import the existing port with its node:interface ID before changing its settings.",
-	)
+var errScopedFields = errors.New(
+	"the scoped Ethernet API preserves MTU and comments. Omit mtu and comments",
+)
+
+func checkScopedFields(model hostEthernetModel) error {
+	if !model.MTU.IsNull() || !model.Comments.IsNull() {
+		return errScopedFields
+	}
+
+	return nil
+}
+
+func (r *hostEthernetResource) requireNewPort(ctx context.Context, node, name string) error {
+	if !r.scoped(node) {
+		current, err := r.data.client.ReadEthernet(ctx, node, name)
+		if err != nil {
+			return ethernetError(ctx, node, name, "read Ethernet port", err)
+		}
+
+		if !current.Configured {
+			return nil
+		}
+	}
+
+	return ethernetError(ctx, node, name, "import the existing Ethernet port", errNetworkSettings)
+}
+
+func (r *hostEthernetResource) readEthernet(
+	ctx context.Context,
+	node string,
+	name string,
+) (transport.EthernetPort, error) {
+	if !r.scoped(node) {
+		port, err := r.data.client.ReadEthernet(ctx, node, name)
+		if err != nil {
+			return transport.EthernetPort{}, ethernetError(
+				ctx,
+				node,
+				name,
+				"read staged Ethernet settings",
+				err,
+			)
+		}
+
+		return port, nil
+	}
+
+	port, err := transport.ReadHostNetwork[transport.HostEthernet](ctx, r.data.client, node, name)
+	if err != nil {
+		return transport.EthernetPort{}, ethernetError(
+			ctx,
+			node,
+			name,
+			"read scoped Ethernet settings",
+			err,
+		)
+	}
+
+	if port == nil {
+		return transport.EthernetPort{}, ethernetError(
+			ctx,
+			node,
+			name,
+			"missing Ethernet port",
+			errNetworkSettings,
+		)
+	}
+
+	return transport.EthernetPort{
+		Configured: true,
+		Method:     desiredEthernetMethod(optionalNetworkString(port.CIDR)).ValueString(),
+		Method6:    desiredEthernetMethod(optionalNetworkString(port.CIDR6)).ValueString(),
+		Settings: transport.EthernetSettings{
+			CIDR:      port.CIDR,
+			CIDR6:     port.CIDR6,
+			Gateway:   port.Gateway,
+			Gateway6:  port.Gateway6,
+			Autostart: bool(port.Autostart),
+		},
+	}, nil
+}
+
+func (r *hostEthernetResource) writeEthernet(
+	ctx context.Context,
+	node string,
+	name string,
+	desired transport.EthernetSettings,
+) (transport.EthernetPort, error) {
+	if !r.scoped(node) {
+		if err := r.data.client.StageEthernet(ctx, node, name, desired); err != nil {
+			return transport.EthernetPort{}, ethernetError(
+				ctx,
+				node,
+				name,
+				"stage Ethernet settings",
+				err,
+			)
+		}
+
+		return r.readEthernet(ctx, node, name)
+	}
+
+	if desired.MTU != nil || desired.Comments != "" {
+		return transport.EthernetPort{}, errScopedFields
+	}
+
+	port := transport.HostEthernet{
+		CIDR:      desired.CIDR,
+		CIDR6:     desired.CIDR6,
+		Gateway:   desired.Gateway,
+		Gateway6:  desired.Gateway6,
+		Autostart: transport.NetworkFlag(desired.Autostart),
+	}
+	if err := transport.StageHostNetwork(ctx, r.data.client, node, name, port); err != nil {
+		return transport.EthernetPort{}, ethernetError(
+			ctx,
+			node,
+			name,
+			"apply scoped Ethernet settings",
+			err,
+		)
+	}
+
+	current, err := r.readEthernet(ctx, node, name)
+	if err != nil {
+		return transport.EthernetPort{}, err
+	}
+
+	if current.Settings != desired {
+		return transport.EthernetPort{}, ethernetError(
+			ctx,
+			node,
+			name,
+			"saved Ethernet settings differ",
+			errNetworkSettings,
+		)
+	}
+
+	return current, nil
 }

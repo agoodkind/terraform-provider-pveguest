@@ -75,19 +75,40 @@ Required Proxmox VE privileges:
 | Guest commands (`lxc` and `qemu`) | `/vms/<vmid>` | `VM.Guest.Exec` |
 | Container power (`pveguest_container_power`) | `/vms/<vmid>` | `VM.PowerMgmt` |
 | Host kernel modules (`pveguest_host_kernel_modules`) | `/nodes/<node>` | `Sys.KernelModules.Audit`, `Sys.KernelModules.Modify` |
-| Ethernet port (`pveguest_host_ethernet`) | `/nodes/<node>/network/<name>` | `Sys.Ethernet.Audit`, `Sys.Ethernet.Modify` |
+| Ethernet port in scoped mode (`pveguest_host_network_interface`) | `/nodes/<node>/network/<name>` | `Sys.Ethernet.Audit`, `Sys.Ethernet.Modify` |
 | Bridge, DHCP and masquerade settings | `/nodes/<node>` | `Sys.HostNetwork.Audit`, `Sys.HostNetwork.Modify` |
 | Host artifacts (`pveguest_host_artifact`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostArtifacts.Modify` |
 | Host secrets (`pveguest_host_secret`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostSecrets.Modify` |
 
 ## Import an Ethernet port
 
+Use `pveguest_host_network_interface` for physical ports. The node setting `ethernet_api` selects how the provider manages them.
+
+| Mode | Access | Updates | Removal |
+| --- | --- | --- | --- |
+| `standard` (default) | Proxmox node permissions | Stage changes for the existing network applier. | Stage removal of the port configuration. |
+| `scoped` | Ethernet permissions on the selected port | Apply changes to that port immediately. | Leave the port configured. |
+
+Existing nodes can omit the setting and keep their network appliers. Scoped mode requires an existing standalone port. It preserves the MTU and comments. Omit those arguments in scoped mode. The provider reports permission errors without retrying through the standard API.
+
+The provider still accepts the deprecated `pveguest_host_ethernet` type for existing configurations. It always uses scoped access.
+
 Grant read and write access to the selected port. For this example, grant both Ethernet privileges at `/nodes/suburban/network/ens1f1`. DNS requires separate permissions on the node.
 
 Start with the current settings of an existing standalone port. The host applies changes to that port immediately. Removing an address or changing a gateway can interrupt access.
 
 ```hcl
-resource "pveguest_host_ethernet" "uplink" {
+provider "pveguest" {
+  nodes = {
+    suburban = {
+      endpoint     = "https://suburban.example.net:8006"
+      api_token    = var.suburban_api_token
+      ethernet_api = "scoped"
+    }
+  }
+}
+
+resource "pveguest_host_network_interface" "uplink" {
   node      = "suburban"
   name      = "ens1f1"
   cidr      = "192.0.2.4/24"
@@ -98,11 +119,11 @@ resource "pveguest_host_ethernet" "uplink" {
 ```
 
 ```sh
-tofu import pveguest_host_ethernet.uplink suburban:ens1f1
+tofu import pveguest_host_network_interface.uplink suburban:ens1f1
 tofu plan
 ```
 
-Each address family supports an optional gateway. Use `gateway6` for IPv6. Omit both addresses for a manual port. The provider reads the port after each update. Removing the resource leaves the port configured.
+Each address family supports an optional gateway. Use `gateway6` for IPv6. Omit both addresses for a manual port. The provider reads the port after each update.
 
 ## Configure a host uplink
 
