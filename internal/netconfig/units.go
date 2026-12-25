@@ -110,6 +110,10 @@ func (s Settings) nativeNetwork() string {
 		fmt.Fprintf(&network, "Address=%s\n", addr)
 	}
 
+	if s.Gateway4 != "" {
+		fmt.Fprintf(&network, "Gateway=%s\n", s.Gateway4)
+	}
+
 	for _, server := range s.DNS {
 		fmt.Fprintf(&network, "DNS=%s\n", server)
 	}
