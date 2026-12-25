@@ -1,4 +1,4 @@
-# staticcheck-extra: generated_at=2026-11-10T10:31:38Z
+# staticcheck-extra: generated_at=2026-12-25T04:06:26Z
 cmd/pveguest-docker-socket/main.go:114:1: commandentry: delegate implementation to an importable package [id=640f91454eadbed76db45840d05f812a:1]	# staticcheck-extra:first_added=2026-11-09T04:45:05Z last_seen=2026-11-10T10:31:38Z
 cmd/pveguest-docker-socket/main.go:19:1: commandentry: delegate implementation to an importable package [id=eb11c6d899aa942a895f212569410273:1]	# staticcheck-extra:first_added=2026-11-09T04:45:05Z last_seen=2026-11-10T10:31:38Z
 cmd/pveguest-docker-socket/main.go:28:1: commandentry: delegate implementation to an importable package [id=6049b9dded7bf27fbbaf4cf1a37409ba:1]	# staticcheck-extra:first_added=2026-11-09T04:45:05Z last_seen=2026-11-10T10:31:38Z
