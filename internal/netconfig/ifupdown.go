@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"path"
 	"slices"
 	"strings"
@@ -191,6 +192,10 @@ func (editor *interfacesEditor) result() string {
 func (s Settings) ifupdownStanza() string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "auto %s\n", s.Name)
+	if s.Bond == nil {
+		s.ifupdownIPv6Stanza(&out)
+	}
+
 	method := "manual"
 	if s.DHCP4 && s.Bond == nil {
 		method = "dhcp"
@@ -224,24 +229,48 @@ func (s Settings) ifupdownStanza() string {
 	}
 
 	for _, address := range s.Addresses {
+		if s.Bond == nil && isIPv6Prefix(address) {
+			continue
+		}
+
 		fmt.Fprintf(&out, "    up ip address replace %s dev %s\n", address, s.Name)
 	}
 
-	if s.Bond == nil {
-		fmt.Fprintf(&out, "iface %s inet6 manual\n", s.Name)
-		fmt.Fprintf(&out, "    pre-up grep -Fxi -- %s /sys/class/net/%s/address\n", s.MAC, s.Name)
-		s.ifupdownIPv6(&out)
-	}
-
-	for _, address := range s.IPv6ProxyNeighbors {
-		fmt.Fprintf(&out, "    up ip -6 neigh replace proxy %s dev %s\n", address, s.Name)
-	}
-
-	if s.Bond != nil && s.DHCP4 {
-		s.ifupdownBondDHCP(&out)
+	if s.Bond != nil {
+		s.ifupdownProxyNeighbors(&out)
+		if s.DHCP4 {
+			s.ifupdownBondDHCP(&out)
+		}
 	}
 
 	return out.String()
+}
+
+func (s Settings) ifupdownIPv6Stanza(out *strings.Builder) {
+	fmt.Fprintf(out, "iface %s inet6 manual\n", s.Name)
+	fmt.Fprintf(out, "    pre-up grep -Fxi -- %s /sys/class/net/%s/address\n", s.MAC, s.Name)
+	fmt.Fprintf(out, "    pre-up ip link set dev %s up\n", s.Name)
+	s.ifupdownIPv6(out)
+
+	for _, address := range s.Addresses {
+		if isIPv6Prefix(address) {
+			fmt.Fprintf(out, "    up ip address replace %s dev %s\n", address, s.Name)
+		}
+	}
+
+	s.ifupdownProxyNeighbors(out)
+}
+
+func (s Settings) ifupdownProxyNeighbors(out *strings.Builder) {
+	for _, address := range s.IPv6ProxyNeighbors {
+		fmt.Fprintf(out, "    up ip -6 neigh replace proxy %s dev %s\n", address, s.Name)
+	}
+}
+
+func isIPv6Prefix(address string) bool {
+	prefix, err := netip.ParsePrefix(address)
+
+	return err == nil && prefix.Addr().Is6()
 }
 
 func (s Settings) ifupdownIPv6(out *strings.Builder) {

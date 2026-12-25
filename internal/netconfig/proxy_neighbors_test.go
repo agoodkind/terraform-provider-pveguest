@@ -64,6 +64,35 @@ func TestIfupdownProxyNeighborPlan(t *testing.T) {
 	}
 }
 
+func TestIfupdownStaticIPv6PrecedesDHCP(t *testing.T) {
+	const managed = "/etc/network/pveguest/eth0"
+	settings := netconfig.Settings{
+		Name:      "eth0",
+		MAC:       "02:01:02:03:04:05",
+		DHCP4:     true,
+		SLAAC:     true,
+		Addresses: []string{"192.0.2.10/24", "2001:db8::118/64"},
+	}
+	files := map[string]string{
+		"/etc/network/interfaces": "auto lo\niface lo inet loopback\n",
+	}
+	edits, err := settings.Plan(netconfig.Ifupdown, files, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	content := *edits[managed].After
+	ipv6, ipv4, found := strings.Cut(content, "iface eth0 inet dhcp\n")
+	if !found || !strings.Contains(ipv6, "iface eth0 inet6 manual\n") ||
+		!strings.Contains(ipv6, "    up ip address replace 2001:db8::118/64 dev eth0\n") {
+		t.Fatalf("static IPv6 address waits for DHCP:\n%s", content)
+	}
+
+	if !strings.Contains(ipv4, "    up ip address replace 192.0.2.10/24 dev eth0\n") {
+		t.Fatalf("static IPv4 address left the IPv4 stanza:\n%s", content)
+	}
+}
+
 func TestLinuxIfupdownProxyNeighbors(t *testing.T) {
 	if os.Getenv("PVEGUEST_ACC_DISPOSABLE_LINUX") != "1" {
 		t.Skip("Set PVEGUEST_ACC_DISPOSABLE_LINUX=1 inside the disposable backend test guest.")
