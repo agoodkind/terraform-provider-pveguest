@@ -376,6 +376,16 @@ func (s Settings) renderNetplan(definitionID string) (*yaml.Node, error) {
 		device.Addresses = append(device.Addresses, &netplan.Address{Address: address})
 	}
 
+	if s.Gateway4 != "" {
+		device.Routes = append(
+			device.Routes,
+			&netplan.Route{
+				To:  &netplan.Address{Address: "default"},
+				Via: &netplan.Address{Address: s.Gateway4},
+			},
+		)
+	}
+
 	if s.MTU > 0 {
 		device.MTU = value.Uint64Of(uint64(s.MTU))
 		if s.DHCP4 {

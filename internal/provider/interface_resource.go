@@ -38,6 +38,7 @@ type guestNetworkModel struct {
 	Phase          types.String `tfsdk:"phase"`
 	DHCP4          types.Bool   `tfsdk:"dhcp4"`
 	SLAAC          types.Bool   `tfsdk:"slaac"`
+	Gateway4       types.String `tfsdk:"gateway4"`
 	MTU            types.Int64  `tfsdk:"mtu"`
 	Addresses      types.Set    `tfsdk:"addresses"`
 	ProxyNeighbors types.Set    `tfsdk:"ipv6_proxy_neighbors"`
@@ -92,6 +93,10 @@ func (r *guestNetworkResource) Schema(
 				Required: true,
 			},
 			"slaac": schema.BoolAttribute{Required: true},
+			"gateway4": schema.StringAttribute{
+				Optional:    true,
+				Description: "Static IPv4 default gateway.",
+			},
 			"mtu": schema.Int64Attribute{
 				Optional: true,
 				Validators: []validator.Int64{
@@ -131,6 +136,7 @@ func (r *guestNetworkResource) ValidateConfig(
 	var config guestNetworkModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if !resp.Diagnostics.HasError() {
+		config.gateway4(&resp.Diagnostics)
 		config.proxyNeighbors(&resp.Diagnostics)
 		config.bondSettings(ctx, &resp.Diagnostics)
 	}
@@ -209,6 +215,7 @@ func (m guestNetworkModel) settings(
 		Bond:               m.bondSettings(ctx, diags),
 		DHCP4:              m.DHCP4.ValueBool(),
 		SLAAC:              m.SLAAC.ValueBool(),
+		Gateway4:           m.gateway4(diags),
 		MTU:                m.MTU.ValueInt64(),
 		DNS:                []string{},
 		Search:             []string{},
@@ -294,6 +301,40 @@ func readGuestProxyOwnership(
 	}
 
 	return owned
+}
+
+func (m guestNetworkModel) gateway4(diags *diag.Diagnostics) string {
+	attributePath := path.Root("gateway4")
+	if m.Gateway4.IsNull() || m.Gateway4.IsUnknown() {
+		return ""
+	}
+
+	if !m.DHCP4.IsUnknown() && m.DHCP4.ValueBool() {
+		diags.AddAttributeError(
+			attributePath,
+			"Conflicting IPv4 gateway",
+			"Disable dhcp4 before setting gateway4.",
+		)
+
+		return ""
+	}
+
+	address, err := netip.ParseAddr(m.Gateway4.ValueString())
+	if err != nil || !address.Is4() || address.Zone() != "" ||
+		address.IsUnspecified() || address.IsMulticast() || address.IsLoopback() {
+		diags.AddAttributeError(
+			attributePath,
+			"Invalid IPv4 gateway",
+			fmt.Sprintf(
+				"Use a unicast IPv4 address without a prefix. Got %q.",
+				m.Gateway4.ValueString(),
+			),
+		)
+
+		return ""
+	}
+
+	return address.String()
 }
 
 func (m guestNetworkModel) proxyNeighbors(diags *diag.Diagnostics) []string {

@@ -236,6 +236,16 @@ func (s Settings) ifupdownStanza() string {
 		fmt.Fprintf(&out, "    up ip address replace %s dev %s\n", address, s.Name)
 	}
 
+	if s.Gateway4 != "" {
+		fmt.Fprintf(&out, "    up ip -4 route replace default via %s dev %s\n", s.Gateway4, s.Name)
+		fmt.Fprintf(
+			&out,
+			"    down ip -4 route del default via %s dev %s || true\n",
+			s.Gateway4,
+			s.Name,
+		)
+	}
+
 	if s.Bond != nil {
 		s.ifupdownProxyNeighbors(&out)
 		if s.DHCP4 {

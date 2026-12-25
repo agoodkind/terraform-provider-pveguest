@@ -289,6 +289,7 @@ sub status {
         my $value = capture('sysctl', '-n', "net/ipv6/conf/$name/accept_ra");
         return "IPv6 RA acceptance on $name must be 2" unless $value =~ /^2$/m;
     }
+    my $has_gateway4 = 0;
     for my $family (qw(-4 -6)) {
         my $routes =
             decode_json(capture('ip', '-j', $family, 'route', 'show', 'default', 'dev', $name));
@@ -297,6 +298,15 @@ sub status {
             my $gateway = $route->{gateway} // '';
             next if $family eq '-6' && $proto eq 'ra' && $settings->{slaac};
             next if $family eq '-4' && $settings->{dhcp4} && $proto eq 'dhcp';
+            if (
+                $family eq '-4'
+                && $settings->{gateway4}
+                && $gateway eq $settings->{gateway4}
+                && ($proto eq 'boot' || $proto eq 'static')
+            ) {
+                $has_gateway4 = 1;
+                next;
+            }
             next
                 if $family eq '-4'
                 && $settings->{dhcp4}
@@ -307,6 +317,8 @@ sub status {
             return "Unexpected default route on $name via $gateway ($proto)";
         }
     }
+    return "Missing IPv4 default route on $name via $settings->{gateway4}"
+        if $settings->{gateway4} && !$has_gateway4;
     if ($backend ne 'ifupdown') {
         my $from_dhcp =
             grep { ($_->{ConfigSource} // '') eq 'DHCPv4' } @{ $info->{Addresses} // [] };

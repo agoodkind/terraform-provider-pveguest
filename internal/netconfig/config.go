@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 )
 
@@ -26,6 +27,7 @@ type Settings struct {
 	Bond                   *Bond    `json:"bond,omitempty"`
 	DHCP4                  bool     `json:"dhcp4"`
 	SLAAC                  bool     `json:"slaac"`
+	Gateway4               string   `json:"gateway4,omitempty"`
 	MTU                    int64    `json:"mtu"`
 	Addresses              []string `json:"addresses"`
 	DNS                    []string `json:"dns"`
@@ -80,6 +82,21 @@ func (s Settings) Plan(
 
 		if backend == Networkd {
 			return nil, fmt.Errorf("%w: use netplan or ifupdown for a bond", errNetworkConfig)
+		}
+	}
+
+	if s.Gateway4 != "" {
+		if s.DHCP4 {
+			return nil, fmt.Errorf(
+				"%w: gateway4 cannot be set when dhcp4 is enabled",
+				errNetworkConfig,
+			)
+		}
+
+		addr, err := netip.ParseAddr(s.Gateway4)
+		if err != nil || !addr.Is4() || addr.Zone() != "" ||
+			addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() {
+			return nil, fmt.Errorf("%w: invalid gateway4 %q", errNetworkConfig, s.Gateway4)
 		}
 	}
 
