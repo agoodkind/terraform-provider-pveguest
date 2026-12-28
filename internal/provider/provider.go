@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 
@@ -31,9 +30,6 @@ type providerModel struct {
 	MaxRequests types.Int64 `tfsdk:"max_requests"`
 
 	ControllerCAFile types.String `tfsdk:"controller_ca_file"`
-
-	SMTP2GOAPIKey types.String `tfsdk:"smtp2go_api_key"`
-	SMTP2GOAPIURL types.String `tfsdk:"smtp2go_api_url"`
 }
 
 const (
@@ -59,8 +55,6 @@ type providerData struct {
 	hostTargetLocks *hostTargetLocks
 
 	controllerCAFile string
-
-	smtp2go *smtp2goClient
 }
 
 // guestLocks serializes mutations for one guest within this provider instance.
@@ -87,8 +81,8 @@ func (locks *guestLocks) lock(guest transport.Guest) func() {
 
 const hostTargetLockSeparator = "\x00"
 
-// Serialize mutations for one API endpoint, node, and host artifact target
-// within this provider instance.
+// Serialize mutations for one API endpoint, node, and host target within this
+// provider instance.
 type hostTargetLocks struct {
 	nodes map[string]string
 	locks *hashLocks
@@ -218,16 +212,7 @@ func (p *pveguestProvider) Schema(
 			"controller_ca_file": schema.StringAttribute{
 				Optional: true,
 				Description: "The controller trusts certificate authorities from this PEM file in addition to " +
-					"the system roots when a pveguest_download with fetch = \"controller\" or a pveguest_host_artifact downloads a URL.",
-			},
-			"smtp2go_api_key": schema.StringAttribute{
-				Optional:    true,
-				Sensitive:   true,
-				Description: "The SMTP2GO API key authenticates requests for pveguest_mail_relay. The provider reads PVEGUEST_SMTP2GO_API_KEY when smtp2go_api_key is unset or empty.",
-			},
-			"smtp2go_api_url": schema.StringAttribute{
-				Optional:    true,
-				Description: "The SMTP2GO API base URL defaults to https://api.smtp2go.com/v3. The URL must use HTTPS, or HTTP with a loopback host.",
+					"the system roots when a pveguest_download with fetch = \"controller\" downloads a URL.",
 			},
 		},
 	}
@@ -298,22 +283,6 @@ func (p *pveguestProvider) Configure(
 		return
 	}
 
-	smtp2goAPIKey := config.SMTP2GOAPIKey.ValueString()
-	if smtp2goAPIKey == "" {
-		smtp2goAPIKey = os.Getenv(smtp2goEnvironmentName)
-	}
-
-	smtp2goAPIURL := config.SMTP2GOAPIURL.ValueString()
-	if smtp2goAPIURL == "" {
-		smtp2goAPIURL = defaultSMTP2GOAPIURL
-	}
-
-	smtp2go, err := newSMTP2GOClient(smtp2goAPIURL, smtp2goAPIKey)
-	if err != nil {
-		resp.Diagnostics.AddError("Invalid provider configuration", err.Error())
-		return
-	}
-
 	data := &providerData{
 		scopedEthernet:  scoped,
 		client:          client,
@@ -322,8 +291,6 @@ func (p *pveguestProvider) Configure(
 		hostTargetLocks: hostTargetLocks,
 
 		controllerCAFile: config.ControllerCAFile.ValueString(),
-
-		smtp2go: smtp2go,
 	}
 	resp.ResourceData = data
 	resp.DataSourceData = data
@@ -357,15 +324,6 @@ func knownProviderConfiguration(config providerModel, resp *provider.ConfigureRe
 		return false
 	}
 
-	if config.SMTP2GOAPIKey.IsUnknown() || config.SMTP2GOAPIURL.IsUnknown() {
-		resp.Diagnostics.AddError(
-			"Unknown provider configuration",
-			"The smtp2go_api_key and smtp2go_api_url arguments must be known when the provider is configured.",
-		)
-
-		return false
-	}
-
 	return true
 }
 
@@ -379,10 +337,9 @@ func (p *pveguestProvider) Resources(_ context.Context) []func() resource.Resour
 		newDebPackagesResource,
 		newSystemdUnitResource,
 		newLocalesResource,
-		newMailRelayResource,
 		newSysrepoModuleResource,
 		newSysrepoDataResource,
-		newHostKernelModulesResource,
+		func() resource.Resource { return &hostKernelModulesResource{} },
 		func() resource.Resource { return &hostEthernetResource{legacyScoped: true} },
 		func() resource.Resource { return newHostBridgeResource() },
 		func() resource.Resource { return newHostDHCPResource() },
@@ -391,9 +348,6 @@ func (p *pveguestProvider) Resources(_ context.Context) []func() resource.Resour
 		func() resource.Resource { return &hostSRIOVResource{} },
 		func() resource.Resource { return &hostSRIOVVFResource{} },
 		func() resource.Resource { return &guestNetworkResource{} },
-		newHostArtifactResource,
-		newHostSecretResource,
-		newHostSystemdUnitResource,
 		newContainerOptionsResource,
 		newContainerPowerResource,
 		newVMOptionsResource,
@@ -402,7 +356,7 @@ func (p *pveguestProvider) Resources(_ context.Context) []func() resource.Resour
 
 func (p *pveguestProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		newHostKernelModulesDataSource,
+		func() datasource.DataSource { return &hostKernelModulesDataSource{} },
 		func() datasource.DataSource { return &sriovDataSource{} },
 	}
 }

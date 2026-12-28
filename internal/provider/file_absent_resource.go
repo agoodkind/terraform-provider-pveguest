@@ -97,7 +97,7 @@ func (r *fileAbsentResource) Schema(
 			"Create and Update delete a regular file or symbolic link at the path. " +
 			"When the path identifies a directory, the apply fails.",
 		Attributes: withGuestAttributes(map[string]schema.Attribute{
-			"path": schema.StringAttribute{
+			pathAttributeName: schema.StringAttribute{
 				Required: true,
 				Description: "The path must not exist. It must start with / and must not end with / " +
 					"or contain //, . or .. path segments. Changing the path replaces the resource.",

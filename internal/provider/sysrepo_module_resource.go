@@ -58,7 +58,7 @@ func (r *sysrepoModuleResource) Schema(
 		Description: "This resource manages an installed YANG module and its enabled features in a guest. " +
 			"Destroy uninstalls the module.",
 		Attributes: withGuestAttributes(map[string]schema.Attribute{
-			"path": schema.StringAttribute{
+			pathAttributeName: schema.StringAttribute{
 				Required: true,
 				Description: "The module file must exist at this absolute guest path and use the name " +
 					"<module>@<YYYY-MM-DD>.yang. sysrepoctl resolves imports from its directory.",

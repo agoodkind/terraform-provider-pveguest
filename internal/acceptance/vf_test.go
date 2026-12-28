@@ -1,12 +1,114 @@
 package acceptance_test
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/agoodkind/terraform-provider-pveguest/transport"
 )
+
+const (
+	hostSSHVariable            = "PVEGUEST_ACC_HOST_SSH"
+	hostSSHControlPathVariable = "PVEGUEST_ACC_HOST_SSH_CONTROL_PATH"
+)
+
+type hostSSH struct {
+	t           *testing.T
+	destination string
+	controlPath string
+}
+
+func hostSSHOptions(controlPath string) []string {
+	options := []string{"-o", "BatchMode=yes"}
+	if controlPath != "" {
+		options = append(
+			options,
+			"-S",
+			controlPath,
+			"-o",
+			"ControlMaster=no",
+			"-o",
+			"ProxyCommand=false",
+		)
+	}
+
+	return options
+}
+
+func hostSSHControlPath(t *testing.T, destination string) string {
+	t.Helper()
+	controlPath := os.Getenv(hostSSHControlPathVariable)
+	if controlPath == "" {
+		return controlPath
+	}
+
+	info, err := os.Stat(controlPath)
+	if err != nil {
+		t.Fatalf(
+			"%s: %v; start a private OpenSSH master at this socket before the test",
+			hostSSHControlPathVariable,
+			err,
+		)
+	}
+
+	if info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf(
+			"%s: %s is not a Unix socket; start a private OpenSSH master at this socket before the test",
+			hostSSHControlPathVariable,
+			controlPath,
+		)
+	}
+
+	arguments := append(hostSSHOptions(controlPath), "-O", "check", destination)
+	output, err := exec.CommandContext(context.Background(), "ssh", arguments...).CombinedOutput()
+	if err != nil {
+		t.Fatalf(
+			"%s: ssh -O check failed: %v: %s; start a private OpenSSH master at this socket before the test",
+			hostSSHControlPathVariable,
+			err,
+			strings.TrimSpace(string(output)),
+		)
+	}
+
+	return controlPath
+}
+
+func (h hostSSH) mustRun(argv ...string) {
+	h.t.Helper()
+
+	quoted := make([]string, 0, len(argv))
+	for _, argument := range argv {
+		quoted = append(quoted, transport.Quote(argument))
+	}
+
+	arguments := append(hostSSHOptions(h.controlPath), h.destination, "--")
+	arguments = append(arguments, quoted...)
+	command := exec.CommandContext(context.Background(), "ssh", arguments...)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	err := command.Run()
+	if err == nil {
+		return
+	}
+
+	var exitError *exec.ExitError
+	if !errors.As(err, &exitError) {
+		h.t.Fatalf("ssh %s %q: %v", h.destination, argv, err)
+	}
+
+	h.t.Fatalf(
+		"%q on the node exited with status %d: %s",
+		argv,
+		exitError.ExitCode(),
+		stderr.String(),
+	)
+}
 
 // TestAccVFInventory provisions two functions on an unused, unmanaged
 // adapter. It checks that a separate read-only lookup returns the actual PCI
@@ -17,7 +119,7 @@ func TestAccVFInventory(t *testing.T) {
 	}
 
 	ssh := requireVariable(t, hostSSHVariable)
-	host := hostArtifactTest{t: t, ssh: ssh, sshControlPath: hostSSHControlPath(t, ssh)}
+	host := hostSSH{t: t, destination: ssh, controlPath: hostSSHControlPath(t, ssh)}
 	node := requireVariable(t, nodeVariable)
 	pf := requireVariable(t, "PVEGUEST_ACC_SRIOV_PF")
 	config := nodeConfigFromEnvironment(t)
@@ -80,7 +182,7 @@ output "pci" { value = data.pveguest_host_sriov.inventory.actual_vfs["1"].pci }
 	}
 
 	workspace.mustRun("plan", "-detailed-exitcode", "-no-color")
-	host.hostMustRun("ip", "link", "set", "dev", pf, "vf", "1", "mac", "02:01:02:03:04:06")
+	host.mustRun("ip", "link", "set", "dev", pf, "vf", "1", "mac", "02:01:02:03:04:06")
 	if _, code := workspace.run(
 		"plan",
 		"-detailed-exitcode",

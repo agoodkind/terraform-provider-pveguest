@@ -59,33 +59,13 @@ func (api *optionsAPI) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 
 func configuredOptionsServer(t *testing.T, endpoint string) tfprotov6.ProviderServer {
 	t.Helper()
-	unset := tftypes.NewValue(tftypes.String, nil)
 
-	return configuredProviderServer(t, endpoint, unset, unset)
-}
-
-func configuredProviderServer(
-	t *testing.T,
-	endpoint string,
-	smtp2goAPIKey tftypes.Value,
-	smtp2goAPIURL tftypes.Value,
-) tfprotov6.ProviderServer {
-	t.Helper()
-
-	return configuredNodeServer(
-		t,
-		endpoint,
-		smtp2goAPIKey,
-		smtp2goAPIURL,
-		tftypes.NewValue(tftypes.String, nil),
-	)
+	return configuredNodeServer(t, endpoint, tftypes.NewValue(tftypes.String, nil))
 }
 
 func configuredNodeServer(
 	t *testing.T,
 	endpoint string,
-	smtp2goAPIKey tftypes.Value,
-	smtp2goAPIURL tftypes.Value,
 	ethernetAPI tftypes.Value,
 ) tfprotov6.ProviderServer {
 	t.Helper()
@@ -137,8 +117,6 @@ func configuredNodeServer(
 				),
 				"max_requests":       tftypes.NewValue(tftypes.Number, nil),
 				"controller_ca_file": tftypes.NewValue(tftypes.String, nil),
-				"smtp2go_api_key":    smtp2goAPIKey,
-				"smtp2go_api_url":    smtp2goAPIURL,
 			},
 		),
 	)

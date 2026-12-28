@@ -77,8 +77,6 @@ Required Proxmox VE privileges:
 | Host kernel modules (`pveguest_host_kernel_modules`) | `/nodes/<node>` | `Sys.KernelModules.Audit`, `Sys.KernelModules.Modify` |
 | Ethernet port in scoped mode (`pveguest_host_network_interface`) | `/nodes/<node>/network/<name>` | `Sys.Ethernet.Audit`, `Sys.Ethernet.Modify` |
 | Bridge, DHCP and masquerade settings | `/nodes/<node>` | `Sys.HostNetwork.Audit`, `Sys.HostNetwork.Modify` |
-| Host artifacts (`pveguest_host_artifact`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostArtifacts.Modify` |
-| Host secrets (`pveguest_host_secret`) | `/nodes/<node>` | `Sys.HostArtifacts.Audit`, `Sys.HostSecrets.Modify` |
 
 ## Import an Ethernet port
 

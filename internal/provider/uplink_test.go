@@ -128,9 +128,7 @@ func networkServer(t *testing.T, endpoint, mode string) tfprotov6.ProviderServer
 		return configuredOptionsServer(t, endpoint)
 	}
 
-	unset := tftypes.NewValue(tftypes.String, nil)
-
-	return configuredNodeServer(t, endpoint, unset, unset, tftypes.NewValue(tftypes.String, mode))
+	return configuredNodeServer(t, endpoint, tftypes.NewValue(tftypes.String, mode))
 }
 
 func exerciseHostNetwork(t *testing.T, tc networkCase) {

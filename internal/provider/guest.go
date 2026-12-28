@@ -22,6 +22,7 @@ import (
 
 const (
 	nodeAttributeName       = "node"
+	pathAttributeName       = "path"
 	maximumErrorOutputBytes = 4000
 	maximumStdoutTailBytes  = 1000
 )
