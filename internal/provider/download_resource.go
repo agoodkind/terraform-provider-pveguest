@@ -112,7 +112,7 @@ func (r *downloadResource) Schema(
 					Description: "Relative path of one file inside a .tar.gz archive at url. " +
 						"The installed file is that member.",
 				},
-				"path": schema.StringAttribute{
+				pathAttributeName: schema.StringAttribute{
 					Required:    true,
 					Description: "Absolute path of the file. An apply creates missing parent directories with mode 0755 and owner root:root.",
 					Validators: []validator.String{

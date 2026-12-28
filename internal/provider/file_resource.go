@@ -110,7 +110,7 @@ func (r *fileResource) Schema(
 	resp.Schema = schema.Schema{
 		Description: "A regular file inside a guest.",
 		Attributes: withGuestAttributes(map[string]schema.Attribute{
-			"path": schema.StringAttribute{
+			pathAttributeName: schema.StringAttribute{
 				Required:    true,
 				Description: "Absolute path of the file. An apply creates missing parent directories with mode 0755 and owner root:root.",
 				Validators: []validator.String{

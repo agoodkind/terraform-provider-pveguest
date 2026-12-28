@@ -509,8 +509,7 @@ func (connection *nodeConnection) newHTTPRequest(
 
 // encodeJSON leaves the characters <, >, and & unescaped, because the request
 // body limit of the API counts the encoded size.
-func encodeJSON[T execStartBody | execAckBody | kernelModulesBody | containerConfigBody | containerShutdownBody |
-	hostArtifactStageBody | HostArtifactInstall | hostSecretBody | hostUnitActionBody](
+func encodeJSON[T execStartBody | execAckBody | kernelModulesBody | containerConfigBody | containerShutdownBody](
 	value *T,
 ) ([]byte, error) {
 	var buffer bytes.Buffer

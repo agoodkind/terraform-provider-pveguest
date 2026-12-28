@@ -48,7 +48,7 @@ func (r *linkResource) Schema(
 	resp.Schema = schema.Schema{
 		Description: "A symbolic link inside a guest.",
 		Attributes: withGuestAttributes(map[string]schema.Attribute{
-			"path": schema.StringAttribute{
+			pathAttributeName: schema.StringAttribute{
 				Required:    true,
 				Description: "Absolute path of the link. The parent directory must exist.",
 				Validators: []validator.String{

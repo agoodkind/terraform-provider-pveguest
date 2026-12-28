@@ -65,11 +65,9 @@ const (
 	unitActionRestart      unitAction = "restart"
 )
 
-// unitTarget reads unit status and runs unit actions on one guest or one
-// host artifact target.
+// unitTarget reads unit status and runs unit actions on one guest.
 type unitTarget interface {
-	// location returns the text that error messages use for the guest or the
-	// host target.
+	// location returns the text that error messages use for the guest.
 	location() string
 	readUnit(ctx context.Context, name string) (unitStatus, error)
 	runUnitAction(ctx context.Context, action unitAction, name string) error

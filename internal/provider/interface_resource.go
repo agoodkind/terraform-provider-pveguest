@@ -575,6 +575,11 @@ func (s guestNetworkSession) reconcile(
 	return status.Ready, nil
 }
 
+// privateSetter is the private state of a Create or Update response.
+type privateSetter interface {
+	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
+}
+
 func (r *guestNetworkResource) apply(
 	ctx context.Context,
 	plan tfsdk.Plan,
