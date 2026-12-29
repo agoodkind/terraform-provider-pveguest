@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	yamlMappingPair = 2
-	netplanIndent   = 2
-	netplanVersion  = 2
+	yamlMappingPair     = 2
+	netplanIndent       = 2
+	netplanVersion      = 2
+	netplanDefaultRoute = "default"
 )
 
 var ownedNetplanOptions = []string{
@@ -380,8 +381,18 @@ func (s Settings) renderNetplan(definitionID string) (*yaml.Node, error) {
 		device.Routes = append(
 			device.Routes,
 			&netplan.Route{
-				To:  &netplan.Address{Address: "default"},
+				To:  &netplan.Address{Address: netplanDefaultRoute},
 				Via: &netplan.Address{Address: s.Gateway4},
+			},
+		)
+	}
+
+	if s.Gateway6 != "" {
+		device.Routes = append(
+			device.Routes,
+			&netplan.Route{
+				To:  &netplan.Address{Address: netplanDefaultRoute},
+				Via: &netplan.Address{Address: s.Gateway6},
 			},
 		)
 	}
@@ -515,7 +526,7 @@ func removeMainDefaultRoutes(target *yaml.Node) bool {
 				table := yamlString(route, "table")
 
 				return (table == "" || table == "254") &&
-					(dest == "default" || dest == "::/0" || dest == "0.0.0.0/0")
+					(dest == netplanDefaultRoute || dest == "::/0" || dest == "0.0.0.0/0")
 			},
 		)
 		if len(kept) != len(routes.Content) {

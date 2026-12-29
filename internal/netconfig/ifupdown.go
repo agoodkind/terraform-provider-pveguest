@@ -247,6 +247,7 @@ func (s Settings) ifupdownStanza() string {
 	}
 
 	if s.Bond != nil {
+		s.ifupdownGateway6(&out)
 		s.ifupdownProxyNeighbors(&out)
 		if s.DHCP4 {
 			s.ifupdownBondDHCP(&out)
@@ -268,7 +269,17 @@ func (s Settings) ifupdownIPv6Stanza(out *strings.Builder) {
 		}
 	}
 
+	s.ifupdownGateway6(out)
 	s.ifupdownProxyNeighbors(out)
+}
+
+func (s Settings) ifupdownGateway6(out *strings.Builder) {
+	if s.Gateway6 == "" {
+		return
+	}
+
+	fmt.Fprintf(out, "    up ip -6 route replace default via %s dev %s\n", s.Gateway6, s.Name)
+	fmt.Fprintf(out, "    down ip -6 route del default via %s dev %s || true\n", s.Gateway6, s.Name)
 }
 
 func (s Settings) ifupdownProxyNeighbors(out *strings.Builder) {
