@@ -40,6 +40,7 @@ type guestNetworkModel struct {
 	DHCP4          types.Bool   `tfsdk:"dhcp4"`
 	SLAAC          types.Bool   `tfsdk:"slaac"`
 	Gateway4       types.String `tfsdk:"gateway4"`
+	Gateway6       types.String `tfsdk:"gateway6"`
 	MTU            types.Int64  `tfsdk:"mtu"`
 	Addresses      types.Set    `tfsdk:"addresses"`
 	ProxyNeighbors types.Set    `tfsdk:"ipv6_proxy_neighbors"`
@@ -100,6 +101,10 @@ func (r *guestNetworkResource) Schema(
 				Optional:    true,
 				Description: "Static IPv4 default gateway.",
 			},
+			"gateway6": schema.StringAttribute{
+				Optional:    true,
+				Description: "Static IPv6 default gateway.",
+			},
 			"mtu": schema.Int64Attribute{
 				Optional: true,
 				Validators: []validator.Int64{
@@ -140,6 +145,7 @@ func (r *guestNetworkResource) ValidateConfig(
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if !resp.Diagnostics.HasError() {
 		config.gateway4(&resp.Diagnostics)
+		config.gateway6(&resp.Diagnostics)
 		config.proxyNeighbors(&resp.Diagnostics)
 		config.bondSettings(ctx, &resp.Diagnostics)
 	}
@@ -219,6 +225,7 @@ func (m guestNetworkModel) settings(
 		DHCP4:              m.DHCP4.ValueBool(),
 		SLAAC:              m.SLAAC.ValueBool(),
 		Gateway4:           m.gateway4(diags),
+		Gateway6:           m.gateway6(diags),
 		MTU:                m.MTU.ValueInt64(),
 		DNS:                []string{},
 		Search:             []string{},
@@ -331,6 +338,40 @@ func (m guestNetworkModel) gateway4(diags *diag.Diagnostics) string {
 			fmt.Sprintf(
 				"Use a unicast IPv4 address without a prefix. Got %q.",
 				m.Gateway4.ValueString(),
+			),
+		)
+
+		return ""
+	}
+
+	return address.String()
+}
+
+func (m guestNetworkModel) gateway6(diags *diag.Diagnostics) string {
+	attributePath := path.Root("gateway6")
+	if m.Gateway6.IsNull() || m.Gateway6.IsUnknown() {
+		return ""
+	}
+
+	if !m.SLAAC.IsUnknown() && m.SLAAC.ValueBool() {
+		diags.AddAttributeError(
+			attributePath,
+			"Conflicting IPv6 gateway",
+			"Disable slaac before setting gateway6.",
+		)
+
+		return ""
+	}
+
+	address, err := netip.ParseAddr(m.Gateway6.ValueString())
+	if err != nil || !address.Is6() || address.Is4In6() || address.Zone() != "" ||
+		address.IsUnspecified() || address.IsMulticast() || address.IsLoopback() {
+		diags.AddAttributeError(
+			attributePath,
+			"Invalid IPv6 gateway",
+			fmt.Sprintf(
+				"Use a unicast IPv6 address without a prefix or zone. Got %q.",
+				m.Gateway6.ValueString(),
 			),
 		)
 

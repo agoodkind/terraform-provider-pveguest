@@ -303,6 +303,8 @@ sub status {
         return "IPv6 RA acceptance on $name must be 2" unless $value =~ /^2$/m;
     }
     my $has_gateway4 = 0;
+    my $has_gateway6 = 0;
+    my $wanted_gateway6 = $settings->{gateway6} ? inet_pton(AF_INET6, $settings->{gateway6}) : undef;
     for my $family (qw(-4 -6)) {
         my $routes =
             decode_json(capture('ip', '-j', $family, 'route', 'show', 'default', 'dev', $name));
@@ -320,6 +322,17 @@ sub status {
                 $has_gateway4 = 1;
                 next;
             }
+            if (
+                $family eq '-6'
+                && defined $wanted_gateway6
+                && ($proto eq 'boot' || $proto eq 'static')
+            ) {
+                my $route_gateway6 = inet_pton(AF_INET6, $gateway);
+                if (defined $route_gateway6 && $route_gateway6 eq $wanted_gateway6) {
+                    $has_gateway6 = 1;
+                    next;
+                }
+            }
             next
                 if $family eq '-4'
                 && $settings->{dhcp4}
@@ -332,6 +345,8 @@ sub status {
     }
     return "Missing IPv4 default route on $name via $settings->{gateway4}"
         if $settings->{gateway4} && !$has_gateway4;
+    return "Missing IPv6 default route on $name via $settings->{gateway6}"
+        if $settings->{gateway6} && !$has_gateway6;
     if ($backend ne 'ifupdown') {
         my $from_dhcp =
             grep { ($_->{ConfigSource} // '') eq 'DHCPv4' } @{ $info->{Addresses} // [] };

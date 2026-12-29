@@ -28,6 +28,7 @@ type Settings struct {
 	DHCP4                  bool     `json:"dhcp4"`
 	SLAAC                  bool     `json:"slaac"`
 	Gateway4               string   `json:"gateway4,omitempty"`
+	Gateway6               string   `json:"gateway6,omitempty"`
 	MTU                    int64    `json:"mtu"`
 	Addresses              []string `json:"addresses"`
 	DNS                    []string `json:"dns"`
@@ -97,6 +98,21 @@ func (s Settings) Plan(
 		if err != nil || !addr.Is4() || addr.Zone() != "" ||
 			addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() {
 			return nil, fmt.Errorf("%w: invalid gateway4 %q", errNetworkConfig, s.Gateway4)
+		}
+	}
+
+	if s.Gateway6 != "" {
+		if s.SLAAC {
+			return nil, fmt.Errorf(
+				"%w: gateway6 cannot be set when slaac is enabled",
+				errNetworkConfig,
+			)
+		}
+
+		addr, err := netip.ParseAddr(s.Gateway6)
+		if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" ||
+			addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() {
+			return nil, fmt.Errorf("%w: invalid gateway6 %q", errNetworkConfig, s.Gateway6)
 		}
 	}
 
