@@ -434,13 +434,13 @@ func expectRestartRequired(t *testing.T, backend netconfig.Backend, settings net
 		"-e",
 		netconfig.RuntimeScript,
 		"--",
-		"activate",
+		"status",
 		string(backend),
 	)
 	cmd.Stdin = bytes.NewReader(jsonBytes(t, settings))
 	output, err := cmd.CombinedOutput()
-	if err == nil || !bytes.Contains(output, []byte("Restart the guest")) {
-		t.Fatalf("activation before loading staged units: %v %s", err, output)
+	if err != nil || !bytes.Contains(output, []byte("Restart the guest")) {
+		t.Fatalf("status before loading staged units: %v %s", err, output)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agoodkind/terraform-provider-pveguest/internal/netconfig"
 	"github.com/agoodkind/terraform-provider-pveguest/transport"
@@ -83,8 +84,10 @@ func (r *guestNetworkResource) Schema(
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"phase": schema.StringAttribute{
-				Description: "Stage or activate this link. Restart networkd guests after staging changes and before activation.",
-				Required:    true,
+				Description: "Stage or activate this link. Active networkd links restart " +
+					"systemd-networkd automatically and reboot the guest when a rename or " +
+					"bond change requires boot.",
+				Required: true,
 				Validators: []validator.String{
 					stringvalidator.OneOf("staged", string(unitActive)),
 				},
@@ -384,6 +387,40 @@ func (m guestNetworkModel) proxyNeighbors(diags *diag.Diagnostics) []string {
 
 var errGuestNetwork = errors.New("guest interface operation failed")
 
+const (
+	guestRebootReadyTimeout      = 3 * time.Minute
+	guestRebootPollInitialDelay  = 500 * time.Millisecond
+	guestRebootPollMaximumDelay  = 5 * time.Second
+	guestRebootPollBackoffFactor = 2
+)
+
+type guestNetworkStatus struct {
+	Ready       bool   `json:"ready"`
+	NeedsReboot bool   `json:"needs_reboot"`
+	Reason      string `json:"reason"`
+}
+
+var (
+	rebootGuestForNetwork = func(
+		ctx context.Context,
+		client *transport.Client,
+		guest transport.Guest,
+	) error {
+		return client.RebootGuest(ctx, guest, transport.RebootTimeoutSeconds)
+	}
+	waitGuestRebootPoll = func(ctx context.Context, delay time.Duration) error {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+)
+
 type guestNetworkSession struct {
 	client   *transport.Client
 	guest    transport.Guest
@@ -552,6 +589,50 @@ func (s guestNetworkSession) reconcile(
 		operation = "activate"
 	}
 
+	status, err := s.runRuntimeOperation(ctx, operation, payload)
+	if err != nil {
+		return false, err
+	}
+
+	if action == "apply" && status.NeedsReboot {
+		slog.InfoContext(
+			ctx,
+			"rebooting guest to load staged network interface configuration",
+			"guest",
+			s.guest.String(),
+			"interface",
+			s.settings.Name,
+			"reason",
+			status.Reason,
+		)
+
+		if err := s.rebootAndWait(ctx, payload); err != nil {
+			return false, err
+		}
+
+		status, err = s.runRuntimeOperation(ctx, operation, payload)
+		if err != nil {
+			return false, err
+		}
+
+		if status.NeedsReboot {
+			return false, fmt.Errorf(
+				"%w: %s still requires reboot after restarting: %s",
+				errGuestNetwork,
+				s.guest,
+				status.Reason,
+			)
+		}
+	}
+
+	return status.Ready, nil
+}
+
+func (s guestNetworkSession) runRuntimeOperation(
+	ctx context.Context,
+	operation string,
+	payload []byte,
+) (guestNetworkStatus, error) {
 	raw, err := s.helper(
 		ctx,
 		netconfig.RuntimeScript,
@@ -560,19 +641,60 @@ func (s guestNetworkSession) reconcile(
 		operation == networkStatusAction,
 	)
 	if err != nil {
-		return false, err
+		return guestNetworkStatus{}, err
 	}
 
-	var status struct {
-		Ready bool `json:"ready"`
-	}
+	var status guestNetworkStatus
 	if err := json.Unmarshal(raw, &status); err != nil {
 		slog.ErrorContext(ctx, "decode guest network status", "err", err)
 
-		return false, fmt.Errorf("decode runtime status: %w", err)
+		return guestNetworkStatus{}, fmt.Errorf("decode runtime status: %w", err)
 	}
 
-	return status.Ready, nil
+	return status, nil
+}
+
+func (s guestNetworkSession) rebootAndWait(ctx context.Context, payload []byte) error {
+	if err := rebootGuestForNetwork(ctx, s.client, s.guest); err != nil {
+		slog.ErrorContext(
+			ctx,
+			"reboot guest for staged network configuration failed",
+			"guest",
+			s.guest.String(),
+			"err",
+			err,
+		)
+
+		return fmt.Errorf("reboot %s for staged network configuration: %w", s.guest, err)
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, guestRebootReadyTimeout)
+	defer cancel()
+
+	delay := guestRebootPollInitialDelay
+
+	for {
+		_, err := s.helper(
+			waitCtx,
+			netconfig.RuntimeScript,
+			[]string{"prerequisites", s.backend},
+			payload,
+			true,
+		)
+		if err == nil {
+			return nil
+		}
+
+		if _, ok := errors.AsType[*transport.UnreachableError](err); !ok {
+			return err
+		}
+
+		if err := waitGuestRebootPoll(waitCtx, delay); err != nil {
+			return fmt.Errorf("wait for %s after network reboot: %w", s.guest, err)
+		}
+
+		delay = min(delay*guestRebootPollBackoffFactor, guestRebootPollMaximumDelay)
+	}
 }
 
 // privateSetter is the private state of a Create or Update response.

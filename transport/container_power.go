@@ -23,10 +23,15 @@ const (
 	startOperation         = "status/start"
 	shutdownOperation      = "status/shutdown"
 	stopOperation          = "status/stop"
+	rebootOperation        = "status/reboot"
 
 	// ShutdownTimeoutSeconds is how long Proxmox waits for a container to shut
 	// down before the task fails.
 	ShutdownTimeoutSeconds = 60
+
+	// RebootTimeoutSeconds is how long Proxmox waits for a guest reboot task
+	// before failing.
+	RebootTimeoutSeconds = 120
 
 	taskExitOK   = "OK"
 	taskLogLimit = 1000
@@ -124,6 +129,58 @@ func (client *Client) ShutdownContainer(
 // StopContainer stops the container at once and waits for the stop task.
 func (client *Client) StopContainer(ctx context.Context, node string, vmid int64) error {
 	return client.runContainerTask(ctx, node, vmid, stopOperation, nil)
+}
+
+// RebootGuest reboots a Proxmox VM or container through the Proxmox API and
+// waits for the reboot task to complete with exit status OK.
+func (client *Client) RebootGuest(
+	ctx context.Context,
+	guest Guest,
+	timeoutSeconds int,
+) error {
+	var document []byte
+	if timeoutSeconds > 0 {
+		body := containerShutdownBody{"timeout": timeoutSeconds}
+		var err error
+		document, err = encodeJSON(&body)
+		if err != nil {
+			slog.ErrorContext(
+				ctx,
+				"encode guest reboot body failed",
+				"guest",
+				guest.String(),
+				"err",
+				err,
+			)
+
+			return fmt.Errorf("%s: %w", guest, err)
+		}
+	}
+
+	data, err := client.guestCall(ctx, guest, http.MethodPost, rebootOperation, document)
+	if err != nil {
+		return err
+	}
+
+	var upid string
+	if err := json.Unmarshal(data, &upid); err != nil {
+		slog.ErrorContext(
+			ctx,
+			"guest reboot task response is malformed",
+			"guest",
+			guest.String(),
+			"err",
+			err,
+		)
+
+		return fmt.Errorf("%s: %s: parse task identifier: %w", guest, rebootOperation, err)
+	}
+
+	if err := client.WaitTask(ctx, guest.Node, upid); err != nil {
+		return fmt.Errorf("%s: %s: %w", guest, rebootOperation, err)
+	}
+
+	return nil
 }
 
 func (client *Client) runContainerTask(
