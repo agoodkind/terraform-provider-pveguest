@@ -213,7 +213,8 @@ sub dhcp4_lease {
 
 sub loaded_network {
     my ($info) = @_;
-    my $base = "/etc/systemd/network/05-pveguest-$name";
+    my $networkd_dir = $ENV{PVEGUEST_NETWORKD_DIR} // '/etc/systemd/network';
+    my $base = "$networkd_dir/05-pveguest-$name";
     return 0 unless ($info->{NetworkFile} // '') eq "$base.network";
     # A matching filename alone cannot prove that networkd read the current
     # settings. Require the managed files to predate this networkd process.
@@ -229,8 +230,8 @@ sub loaded_network {
     my $started = $1 / 1_000_000;
     my @paths = ("$base.network");
     if (my $bond = $settings->{bond}) {
-        push @paths, "/etc/systemd/network/10-netplan-$name.netdev";
-        my $prefix = '/etc/systemd/network/05-pveguest-member-' . unpack('H*', $name) . '-';
+        push @paths, "$networkd_dir/10-netplan-$name.netdev";
+        my $prefix = "$networkd_dir/05-pveguest-member-" . unpack('H*', $name) . '-';
         for my $member (@{ $bond->{members} }) {
             my $path = $prefix . unpack('H*', $member->{name});
             push @paths, "$path.network", "$path.link";
@@ -243,6 +244,18 @@ sub loaded_network {
         return 0 unless @metadata && $metadata[10] < $started;
     }
     return 1;
+}
+
+sub reboot_required_for_link_error {
+    my ($error) = @_;
+    return 0 unless defined $error;
+    return 1 if $error =~ /^MAC \Q$mac\E belongs to .+, expected \Q$name\E$/;
+    if ($settings->{bond}) {
+        return 1
+            if $error =~ /^Restart the guest to load /
+            || $error =~ /^(?:Missing|Unexpected) bond member /;
+    }
+    return 0;
 }
 
 sub status {
@@ -336,15 +349,25 @@ verify_backend();
 if ($operation eq 'prerequisites') { exit; }
 if ($operation eq 'activate') {
     my ($link, $error) = link_for_mac();
-    die "$error\n" if defined $error;
+    if (defined $error) {
+        if ($backend ne 'ifupdown' && reboot_required_for_link_error($error)) {
+            print encode_json({
+                ready        => JSON::PP::false,
+                needs_reboot => JSON::PP::true,
+                reason       => $error,
+            });
+            exit;
+        }
+        die "$error\n";
+    }
     remove_obsolete_proxy_neighbors();
     if ($backend eq 'ifupdown') {
         activate_ifupdown();
     } else {
         my $info = decode_json(capture('networkctl', 'status', '--json=short', $name));
-        die
-            "Restart the guest to load the staged networkd configuration for $name before activation.\n"
-            unless loaded_network($info);
+        if (!loaded_network($info)) {
+            capture('systemctl', 'restart', 'systemd-networkd.service');
+        }
         capture('networkctl', 'reconfigure', $name);
     }
     for (1 .. 30) {
