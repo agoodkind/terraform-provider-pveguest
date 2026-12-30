@@ -18,6 +18,10 @@ import (
 
 type fakeNetworkGuestAPI struct {
 	mutex                sync.Mutex
+	readFiles            map[string]string
+	statusResponse       string
+	statusCalls          int
+	writeCalls           int
 	activateResponses    []string
 	activateIndex        int
 	unreachableRemaining int
@@ -71,11 +75,29 @@ func (api *fakeNetworkGuestAPI) handleExec(writer http.ResponseWriter, request *
 	case slices.Contains(body.Command, "prerequisites"):
 		stdout = ""
 	case slices.Contains(body.Command, "read"):
-		files, _ := json.Marshal(map[string]string{
+		filesMap := api.readFiles
+		if filesMap == nil {
+			filesMap = map[string]string{
+				"/etc/systemd/network/05-pveguest-eth0.link":    "# Managed by pveguest_network_interface\n[Match]\nMACAddress=bc:24:11:00:01:31\n\n[Link]\nName=eth0\n",
+				"/etc/systemd/network/05-pveguest-eth0.network": "# Managed by pveguest_network_interface\n[Match]\nMACAddress=bc:24:11:00:01:31\n\n[Network]\nDHCP=no\nIPv6AcceptRA=false\n",
+			}
+		}
+
+		files, _ := json.Marshal(filesMap)
+		stdout = string(files)
+	case slices.Contains(body.Command, "write"):
+		api.writeCalls++
+		api.readFiles = map[string]string{
 			"/etc/systemd/network/05-pveguest-eth0.link":    "# Managed by pveguest_network_interface\n[Match]\nMACAddress=bc:24:11:00:01:31\n\n[Link]\nName=eth0\n",
 			"/etc/systemd/network/05-pveguest-eth0.network": "# Managed by pveguest_network_interface\n[Match]\nMACAddress=bc:24:11:00:01:31\n\n[Network]\nDHCP=no\nIPv6AcceptRA=false\n",
-		})
-		stdout = string(files)
+		}
+		stdout = ""
+	case slices.Contains(body.Command, networkStatusAction):
+		api.statusCalls++
+		stdout = api.statusResponse
+		if stdout == "" {
+			stdout = `{"ready":false,"reason":"live state not ready"}`
+		}
 	case slices.Contains(body.Command, "activate"):
 		idx := min(api.activateIndex, len(api.activateResponses)-1)
 		stdout = api.activateResponses[idx]
@@ -175,6 +197,66 @@ func TestGuestNetworkReconcileActivatesWithoutReboot(t *testing.T) {
 
 	if api.reboots != 0 {
 		t.Fatalf("expected 0 reboots, got %d", api.reboots)
+	}
+}
+
+func TestGuestNetworkReconcileSkipsActivateWhenReady(t *testing.T) {
+	api := &fakeNetworkGuestAPI{
+		statusResponse: `{"ready":true}`,
+	}
+	session := newTestNetworkSession(t, api)
+
+	ready, err := session.reconcile(t.Context(), "apply", true)
+	if err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	if !ready {
+		t.Fatal("expected ready=true")
+	}
+
+	if api.statusCalls != 1 {
+		t.Fatalf("expected 1 status check, got %d", api.statusCalls)
+	}
+
+	if api.activateIndex != 0 {
+		t.Fatalf("expected 0 activate calls when already ready, got %d", api.activateIndex)
+	}
+}
+
+func TestGuestNetworkReconcileActivatesAfterFileChanges(t *testing.T) {
+	api := &fakeNetworkGuestAPI{
+		readFiles: map[string]string{
+			"/etc/systemd/network/05-pveguest-eth0.link":    "# Managed by pveguest_network_interface\n[Match]\nMACAddress=bc:24:11:00:01:31\n\n[Link]\nName=eth0\n",
+			"/etc/systemd/network/05-pveguest-eth0.network": "# Managed by pveguest_network_interface\n[Match]\nMACAddress=bc:24:11:00:01:31\n\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=false\n",
+		},
+		statusResponse:    `{"ready":true}`,
+		activateResponses: []string{`{"ready":true}`},
+	}
+	session := newTestNetworkSession(t, api)
+
+	ready, err := session.reconcile(t.Context(), "apply", true)
+	if err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	if !ready {
+		t.Fatal("expected ready=true")
+	}
+
+	if api.writeCalls != 1 {
+		t.Fatalf("expected 1 write call, got %d", api.writeCalls)
+	}
+
+	if api.statusCalls != 0 {
+		t.Fatalf(
+			"expected 0 pre-activate status checks after file changes, got %d",
+			api.statusCalls,
+		)
+	}
+
+	if api.activateIndex != 1 {
+		t.Fatalf("expected 1 activate call after file changes, got %d", api.activateIndex)
 	}
 }
 

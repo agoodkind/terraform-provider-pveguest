@@ -31,6 +31,7 @@ const (
 	networkMACField       = "mac"
 	vfDriverField         = "driver"
 	networkIfnameField    = "ifname"
+	applyNetworkAction    = "apply"
 	deleteNetworkAction   = "delete"
 	networkStatusAction   = "status"
 	minimumNetworkMTU     = 1280

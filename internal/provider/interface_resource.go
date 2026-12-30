@@ -625,8 +625,25 @@ func (s guestNetworkSession) reconcile(
 		return true, nil
 	}
 
+	return s.reconcileRuntime(ctx, action, payload, len(edits) == 0)
+}
+
+func (s guestNetworkSession) reconcileRuntime(
+	ctx context.Context,
+	action string,
+	payload []byte,
+	filesUnchanged bool,
+) (bool, error) {
+	if action == applyNetworkAction && filesUnchanged &&
+		len(s.settings.ObsoleteProxyNeighbors) == 0 {
+		ready, err := s.isLiveStateReady(ctx, payload)
+		if err != nil || ready {
+			return ready, err
+		}
+	}
+
 	operation := networkStatusAction
-	if action == "apply" {
+	if action == applyNetworkAction {
 		operation = "activate"
 	}
 
@@ -635,35 +652,71 @@ func (s guestNetworkSession) reconcile(
 		return false, err
 	}
 
-	if action == "apply" && status.NeedsReboot {
-		slog.InfoContext(
+	if action == applyNetworkAction && status.NeedsReboot {
+		return s.rebootAndActivate(ctx, operation, payload, status.Reason)
+	}
+
+	return status.Ready, nil
+}
+
+func (s guestNetworkSession) rebootAndActivate(
+	ctx context.Context,
+	operation string,
+	payload []byte,
+	reason string,
+) (bool, error) {
+	slog.InfoContext(
+		ctx,
+		"rebooting guest to load staged network interface configuration",
+		"guest",
+		s.guest.String(),
+		"interface",
+		s.settings.Name,
+		"reason",
+		reason,
+	)
+
+	if err := s.rebootAndWait(ctx, payload); err != nil {
+		return false, err
+	}
+
+	status, err := s.runRuntimeOperation(ctx, operation, payload)
+	if err != nil {
+		return false, err
+	}
+
+	if status.NeedsReboot {
+		slog.ErrorContext(
 			ctx,
-			"rebooting guest to load staged network interface configuration",
+			"guest network interface still requires reboot after restarting",
 			"guest",
 			s.guest.String(),
 			"interface",
 			s.settings.Name,
 			"reason",
 			status.Reason,
+			"err",
+			errGuestNetwork,
 		)
 
-		if err := s.rebootAndWait(ctx, payload); err != nil {
-			return false, err
-		}
+		return false, fmt.Errorf(
+			"%w: %s still requires reboot after restarting: %s",
+			errGuestNetwork,
+			s.guest,
+			status.Reason,
+		)
+	}
 
-		status, err = s.runRuntimeOperation(ctx, operation, payload)
-		if err != nil {
-			return false, err
-		}
+	return status.Ready, nil
+}
 
-		if status.NeedsReboot {
-			return false, fmt.Errorf(
-				"%w: %s still requires reboot after restarting: %s",
-				errGuestNetwork,
-				s.guest,
-				status.Reason,
-			)
-		}
+func (s guestNetworkSession) isLiveStateReady(
+	ctx context.Context,
+	payload []byte,
+) (bool, error) {
+	status, err := s.runRuntimeOperation(ctx, networkStatusAction, payload)
+	if err != nil {
+		return false, err
 	}
 
 	return status.Ready, nil
@@ -757,7 +810,7 @@ func (r *guestNetworkResource) apply(
 		return
 	}
 
-	wanted := r.execute(ctx, &model, owned, diags, "apply")
+	wanted := r.execute(ctx, &model, owned, diags, applyNetworkAction)
 	if diags.HasError() {
 		return
 	}
