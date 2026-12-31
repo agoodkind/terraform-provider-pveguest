@@ -379,6 +379,8 @@ if ($operation eq 'activate') {
     if ($backend eq 'ifupdown') {
         activate_ifupdown();
     } else {
+        # Netplan updates boot dependencies when systemd reruns its generators.
+        capture('systemctl', 'daemon-reload') if $backend eq 'netplan' && exists $settings->{optional};
         my $info = decode_json(capture('networkctl', 'status', '--json=short', $name));
         if (!loaded_network($info)) {
             capture('systemctl', 'restart', 'systemd-networkd.service');

@@ -37,6 +37,7 @@ type guestNetworkModel struct {
 	Bond           types.Object `tfsdk:"bond"`
 	Backend        types.String `tfsdk:"backend"`
 	Phase          types.String `tfsdk:"phase"`
+	Optional       types.Bool   `tfsdk:"optional"`
 	DHCP4          types.Bool   `tfsdk:"dhcp4"`
 	SLAAC          types.Bool   `tfsdk:"slaac"`
 	Gateway4       types.String `tfsdk:"gateway4"`
@@ -93,6 +94,11 @@ func (r *guestNetworkResource) Schema(
 					stringvalidator.OneOf("staged", string(unitActive)),
 				},
 			},
+			"optional": schema.BoolAttribute{
+				Optional: true,
+				Description: "Set true to let boot continue while Netplan configures this Ethernet interface. " +
+					"Omit this setting to preserve existing boot behavior.",
+			},
 			"dhcp4": schema.BoolAttribute{
 				Required: true,
 			},
@@ -144,10 +150,26 @@ func (r *guestNetworkResource) ValidateConfig(
 	var config guestNetworkModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if !resp.Diagnostics.HasError() {
+		config.validateOptional(&resp.Diagnostics)
 		config.gateway4(&resp.Diagnostics)
 		config.gateway6(&resp.Diagnostics)
 		config.proxyNeighbors(&resp.Diagnostics)
 		config.bondSettings(ctx, &resp.Diagnostics)
+	}
+}
+
+func (m guestNetworkModel) validateOptional(diags *diag.Diagnostics) {
+	if m.Optional.IsNull() || m.Optional.IsUnknown() {
+		return
+	}
+
+	if (!m.Backend.IsUnknown() && m.Backend.ValueString() != string(netconfig.Netplan)) ||
+		(!m.Bond.IsNull() && !m.Bond.IsUnknown()) {
+		diags.AddAttributeError(
+			path.Root("optional"),
+			"Unsupported boot setting",
+			"Use optional only on a Netplan Ethernet interface without a bond.",
+		)
 	}
 }
 
@@ -218,10 +240,12 @@ func (m guestNetworkModel) settings(
 	ctx context.Context,
 	diags *diag.Diagnostics,
 ) netconfig.Settings {
+	m.validateOptional(diags)
 	settings := netconfig.Settings{
 		Name:               m.Name.ValueString(),
 		MAC:                m.MAC.ValueString(),
 		Bond:               m.bondSettings(ctx, diags),
+		Optional:           m.Optional.ValueBoolPointer(),
 		DHCP4:              m.DHCP4.ValueBool(),
 		SLAAC:              m.SLAAC.ValueBool(),
 		Gateway4:           m.gateway4(diags),
