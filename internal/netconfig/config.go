@@ -25,6 +25,7 @@ type Settings struct {
 	Name                   string   `json:"name"`
 	MAC                    string   `json:"mac"`
 	Bond                   *Bond    `json:"bond,omitempty"`
+	Optional               *bool    `json:"optional,omitempty"`
 	DHCP4                  bool     `json:"dhcp4"`
 	SLAAC                  bool     `json:"slaac"`
 	Gateway4               string   `json:"gateway4,omitempty"`

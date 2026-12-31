@@ -29,6 +29,7 @@ func TestNetplanAdoption(t *testing.T) {
     original:
       match: {macaddress: "02:01:02:03:04:05"}
       set-name: eth0
+      optional: false
       addresses: [192.0.2.10/24]
       routes:
         - {to: default, via: 192.0.2.1}
@@ -37,6 +38,7 @@ func TestNetplanAdoption(t *testing.T) {
 	settings := netconfig.Settings{
 		Name:      "eth0",
 		MAC:       "02:01:02:03:04:05",
+		Optional:  new(true),
 		DHCP4:     true,
 		SLAAC:     true,
 		Addresses: []string{"192.0.2.10/24", "fd00::10/64"},
@@ -53,7 +55,7 @@ func TestNetplanAdoption(t *testing.T) {
 
 	updated := files[source]
 	if !strings.Contains(updated, "unrelated") || !strings.Contains(updated, "198.51.100.0/24") ||
-		strings.Contains(updated, "to: default") {
+		strings.Contains(updated, "optional:") || strings.Contains(updated, "to: default") {
 		t.Fatalf("unexpected migrated source:\n%s", updated)
 	}
 
@@ -93,6 +95,11 @@ func TestNetplanAdoption(t *testing.T) {
 		t.Fatalf("generate: %s: %v", result, err)
 	}
 
+	optional := command(t, nil, netplan, "get", "--root-dir", root, "ethernets.original.optional")
+	if strings.TrimSpace(string(optional)) != "true" {
+		t.Fatalf("Netplan still requires the adopted interface at boot: %s", optional)
+	}
+
 	generated, err := os.ReadFile(
 		filepath.Join(root, "run/systemd/network/10-netplan-original.network"),
 	)
@@ -113,6 +120,66 @@ func TestNetplanAdoption(t *testing.T) {
 
 	if bytes.Contains(generated, []byte("Gateway=192.0.2.1\n")) {
 		t.Fatalf("generated unit retained the old gateway:\n%s", generated)
+	}
+}
+
+func TestNetplanBootRequirement(t *testing.T) {
+	const managed = "/etc/netplan/90-pveguest-eth0.yaml"
+
+	settings := netconfig.Settings{
+		Name:      "eth0",
+		MAC:       "02:01:02:03:04:05",
+		Addresses: []string{"2001:db8::10/64"},
+		Gateway6:  "2001:db8::1",
+	}
+
+	files := map[string]string{}
+	apply := func() string {
+		t.Helper()
+
+		edits, err := settings.Plan(netconfig.Netplan, files, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(edits) != 1 || edits[managed].After == nil {
+			t.Fatalf("expected an update to %s, got %v", managed, edits)
+		}
+
+		files[managed] = *edits[managed].After
+
+		return files[managed]
+	}
+
+	original := apply()
+	if strings.Contains(original, "optional:") {
+		t.Fatal("omitting optional changed the boot requirement")
+	}
+
+	settings.Optional = new(true)
+	optional := apply()
+	if !strings.Contains(optional, "optional: true") {
+		t.Fatalf("missing optional interface setting: %s", optional)
+	}
+
+	files[managed] = strings.Replace(optional, "optional: true", "optional: false", 1)
+	if apply() != optional {
+		t.Fatal("reconciliation did not restore the optional interface")
+	}
+
+	again, err := settings.Plan(netconfig.Netplan, files, false)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("repeated plan contains %d edits: %v", len(again), err)
+	}
+
+	settings.Optional = new(false)
+	if !strings.Contains(apply(), "optional: false") {
+		t.Fatal("explicit false did not restore the network wait")
+	}
+
+	settings.Optional = nil
+	if apply() != original {
+		t.Fatal("removing optional changed the original network configuration")
 	}
 }
 

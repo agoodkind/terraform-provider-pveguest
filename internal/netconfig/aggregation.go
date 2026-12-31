@@ -49,6 +49,10 @@ func (s Settings) adoptNetplan(
 			changed = true
 		}
 
+		if s.Optional != nil && removeYAMLField(target, "optional") {
+			changed = true
+		}
+
 		for _, key := range ownedNetplanOptions {
 			if removeYAMLField(target, key) {
 				changed = true

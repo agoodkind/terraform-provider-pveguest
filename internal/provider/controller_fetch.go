@@ -24,6 +24,7 @@ import (
 )
 
 const (
+	cacheHomeEnv       = "XDG_CACHE_HOME"
 	cacheDirectoryName = "pveguest"
 	cacheDirectoryMode = 0o700
 	cachePartPattern   = ".download-*"
@@ -85,7 +86,7 @@ func validateArchiveMember(member string) error {
 }
 
 func cacheDirectory() (string, error) {
-	base := os.Getenv("XDG_CACHE_HOME")
+	base := os.Getenv(cacheHomeEnv)
 	if base == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

@@ -373,6 +373,10 @@ func (s Settings) renderNetplan(definitionID string) (*yaml.Node, error) {
 		DHCP6:    value.BoolOf(false),
 		AcceptRA: value.BoolOf(s.SLAAC),
 	}
+	if s.Optional != nil {
+		device.Optional = value.BoolOf(*s.Optional)
+	}
+
 	for _, address := range s.Addresses {
 		device.Addresses = append(device.Addresses, &netplan.Address{Address: address})
 	}
